@@ -83,14 +83,16 @@ Frame URLs in `visual_checkpoint` are attached by code after synthesis (the LLM 
 
 ## 6. Status & Open Decisions
 
-**Status:** the scaffold exists under `src/andaazai/` (see `AGENTS.md` for the repo map, commands, conventions and known issues). It has not yet been run end to end against AWS; only the schema test exists.
+**Status:** the pipeline is implemented under `src/andaazai/` (see `AGENTS.md` for the repo map, commands, conventions and known issues) and covered by offline tests with fake AWS clients, plus a `--dry-run` mode that runs end to end with no AWS calls. S3 and Transcribe access work on the account; **Bedrock invocation is blocked pending an AWS support case**, so the vision/LLM path has never run against a real model and the Transcribe parser has never seen real output.
 
-**Target pipeline shape (decided):** keep stage 3 explicit instead of one free-running agent:
-1. Structured LLM call → `list[AmbiguousMoment]` (validate 5–10 entries).
-2. Deterministic loop over flagged moments → `inspect_moment` → `MomentInspectionResult` (parallelizable, cacheable).
-3. Synthesis call → `Recipe`, then code attaches the real checkpoint frame URIs.
+**Pipeline shape (implemented):**
+1. Structured LLM call → `list[AmbiguousMoment]` (1–10, validated, clamped to the video length).
+2. Deterministic loop over flagged moments → `inspect_moment` → `MomentInspectionResult` (failures degrade to `confidence="low"`; if every inspection fails the run stops).
+3. Synthesis call → `RecipeDraft` (no URLs), then code extracts the Before/Ready frames and builds the final `Recipe` with real URIs.
+
+**Decided:** Bedrock model `apac.amazon.nova-pro-v1:0` in `ap-south-1`; filmstrip default is a single row of 240px-tall frames (~2100px wide), with a grid layout available via settings.
 
 **Open decisions:**
-- Filmstrip layout: single horizontal strip (spec) vs a grid, given the model may downscale ~3200px-wide images.
+- Whether the single-row filmstrip is readable enough for the model (needs a real Bedrock run).
 - How end users open frames: presigned URLs vs a public frames prefix (`s3://` links are not browser-viewable).
 - Golden `recipe.json` for the Dadi demo video to use as the eval baseline.

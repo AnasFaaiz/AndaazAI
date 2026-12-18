@@ -22,3 +22,6 @@ build/
 # Testing & linting
 .pytest_cache/
 .ruff_cache/
+
+# Local sample clips for manual runs
+samples/
