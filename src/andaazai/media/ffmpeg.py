@@ -65,6 +65,11 @@ class MediaProcessor:
                 ) from exc
         return self._durations[key]
 
+    def clamp_timestamp(self, video_path: Path, timestamp_sec: float) -> float:
+        """Clamp a timestamp into the video so a frame can always be extracted there."""
+        max_ts = max(0.0, self.get_duration(video_path) - END_MARGIN_SEC)
+        return min(max(0.0, timestamp_sec), max_ts)
+
     def extract_frame(self, video_path: Path, timestamp_sec: float, output_path: Path) -> Path:
         """Extract a single JPEG frame at timestamp_sec using FFmpeg."""
         output_path.parent.mkdir(parents=True, exist_ok=True)

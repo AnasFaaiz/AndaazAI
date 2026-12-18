@@ -4,7 +4,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from andaazai.agents.pipeline_agent import run_recipe_agent
+from andaazai.agents.model_client import ModelClient, StrandsModelClient
+from andaazai.agents.stages import run_recipe_stages
 from andaazai.aws.bedrock import BedrockVisionClient
 from andaazai.aws.s3 import S3Storage
 from andaazai.aws.transcribe import BatchTranscriber
@@ -25,21 +26,30 @@ def run_pipeline(
     video_path: Path,
     dish_name: str,
     settings: Settings | None = None,
+    *,
+    s3: S3Storage | None = None,
+    transcriber: BatchTranscriber | None = None,
+    media: MediaProcessor | None = None,
+    vision: BedrockVisionClient | None = None,
+    model: ModelClient | None = None,
 ) -> PipelineResult:
-    """Execute the 5-stage AndaazAI batch pipeline:
+    """Execute the batch pipeline:
     1. Ingest video to S3
     2. Batch Transcribe (hi-IN + en-IN)
-    3. Ambiguity Detection + 4. Targeted Vision (`inspect_moment`) + 5. Synthesis & Diff
+    3. Flag ambiguous moments -> 4. Inspect each with Bedrock Vision -> 5. Synthesize the recipe
+
+    The service clients are injectable so tests (and dry-run mode) can pass fakes.
     """
     cfg = settings or get_settings()
     job_id = f"andaazai-{uuid.uuid4().hex[:10]}"
     work_dir = cfg.local_work_dir / job_id
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    s3 = S3Storage(cfg)
-    transcriber = BatchTranscriber(cfg)
-    media = MediaProcessor(cfg)
-    vision = BedrockVisionClient(cfg)
+    s3 = s3 or S3Storage(cfg)
+    transcriber = transcriber or BatchTranscriber(cfg, s3=s3)
+    media = media or MediaProcessor(cfg)
+    vision = vision or BedrockVisionClient(cfg)
+    model = model or StrandsModelClient(cfg)
 
     # 1. Ingest
     video_s3_uri = s3.upload_file(
@@ -54,14 +64,14 @@ def run_pipeline(
         media_s3_uri=video_s3_uri,
     )
 
-    # 3, 4, 5. Strands Agent: Ambiguity Detection -> Targeted Vision -> Synthesis & Diff
-    recipe = run_recipe_agent(
+    # 3-5. Flag -> inspect -> synthesize
+    recipe = run_recipe_stages(
         dish_name=dish_name,
         job_id=job_id,
         local_video_path=video_path,
         work_dir=work_dir,
         transcript=transcript.segments,
-        settings=cfg,
+        model=model,
         s3=s3,
         media=media,
         vision=vision,

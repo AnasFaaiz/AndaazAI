@@ -86,3 +86,11 @@ def test_grid_filmstrip_layout(sample_video: Path, tmp_path: Path) -> None:
     with Image.open(out) as img:
         assert img.height == 2 * 240  # 5 frames in 3 columns -> 2 rows
         assert img.width < 5 * 400
+
+
+@needs_ffmpeg
+def test_clamp_timestamp(sample_video: Path) -> None:
+    proc = make_processor()
+    assert proc.clamp_timestamp(sample_video, -3.0) == 0.0
+    assert proc.clamp_timestamp(sample_video, 2.0) == 2.0
+    assert proc.clamp_timestamp(sample_video, 999.0) == pytest.approx(5.9, abs=0.3)

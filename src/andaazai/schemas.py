@@ -101,6 +101,12 @@ class AmbiguousMoment(BaseModel):
     notes: str = ""
 
 
+class FlaggedMoments(BaseModel):
+    """Stage 1 output: moments where the narration is underspecified (1-10, aim for 5-10)."""
+
+    moments: list[AmbiguousMoment] = Field(..., min_length=1, max_length=10)
+
+
 class MomentInspectionResult(BaseModel):
     timestamp_sec: float
     filmstrip_s3_uri: str
@@ -108,3 +114,30 @@ class MomentInspectionResult(BaseModel):
     estimated_quantity: str | None = None
     visual_observation: str
     confidence: ConfidenceLevel
+
+
+# --- Synthesis draft (LLM output): same shape as Recipe, but without frame URLs ---
+
+
+class CheckpointDraft(BaseModel):
+    """Times to grab the Before and Ready frames; code turns these into real frame URIs."""
+
+    before_sec: float = Field(..., ge=0)
+    ready_sec: float = Field(..., ge=0)
+    what_to_look_for: str
+
+
+class RecipeStepDraft(BaseModel):
+    step_number: int = Field(..., ge=1)
+    instruction: str
+    spoken_quote: str
+    checkpoint: CheckpointDraft | None = None
+    confidence: ConfidenceLevel
+    clip_timestamp: ClipTimestamp
+
+
+class RecipeDraft(BaseModel):
+    dish_name: str
+    dadis_twists: list[str] = Field(default_factory=list)
+    ingredients: list[Ingredient] = Field(default_factory=list)
+    steps: list[RecipeStepDraft] = Field(default_factory=list)
