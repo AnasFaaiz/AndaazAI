@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "andaazai"
+version = "0.1.0"
+description = "Audio-first, vision-triggered batch multimodal ETL pipeline that turns informal Hinglish cooking videos into beginner-proof recipes."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "boto3>=1.35.0",
+    "strands-agents>=0.1.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "Pillow>=10.4.0",
+    "python-dotenv>=1.0.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.7.0",
+]
+
+[project.scripts]
+andaazai = "andaazai.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/andaazai"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

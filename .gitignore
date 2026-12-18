@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+
+# Environment & secrets
+.env
+
+# Local media & pipeline artifacts
+.andaazai_work/
+*.mp4
+*.mov
+*.mkv
+*.wav
+*.mp3
+
+# Testing & linting
+.pytest_cache/
+.ruff_cache/
