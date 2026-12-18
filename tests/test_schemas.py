@@ -1,6 +1,9 @@
 """Tests validating the target recipe.json schema from CONTEXT.md."""
 
-from andaazai.schemas import Recipe
+import pytest
+from pydantic import ValidationError
+
+from andaazai.schemas import ClipTimestamp, Recipe
 
 
 def test_recipe_schema_matches_context_example() -> None:
@@ -42,3 +45,13 @@ def test_recipe_schema_matches_context_example() -> None:
     assert recipe.ingredients[0].visual_anchor == "1 small metal serving spoon"
     assert recipe.steps[0].visual_checkpoint is not None
     assert recipe.steps[0].visual_checkpoint.before_frame_url.startswith("s3://")
+
+
+def test_clip_timestamp_rejects_end_before_start() -> None:
+    with pytest.raises(ValidationError):
+        ClipTimestamp(start_sec=10, end_sec=5)
+
+
+def test_clip_timestamp_allows_equal_and_ordered_bounds() -> None:
+    assert ClipTimestamp(start_sec=5, end_sec=5).end_sec == 5
+    assert ClipTimestamp(start_sec=5, end_sec=9).start_sec == 5

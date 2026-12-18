@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 ConfidenceLevel = Literal["high", "medium", "low"]
 
@@ -10,6 +10,12 @@ ConfidenceLevel = Literal["high", "medium", "low"]
 class ClipTimestamp(BaseModel):
     start_sec: float = Field(..., ge=0, description="Start time of the micro-clip in seconds.")
     end_sec: float = Field(..., ge=0, description="End time of the micro-clip in seconds.")
+
+    @model_validator(mode="after")
+    def _end_not_before_start(self) -> "ClipTimestamp":
+        if self.end_sec < self.start_sec:
+            raise ValueError("end_sec must be >= start_sec")
+        return self
 
 
 class Ingredient(BaseModel):
