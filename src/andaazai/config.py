@@ -1,6 +1,7 @@
 """Application configuration loaded from environment variables."""
 
 from pathlib import Path
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -34,7 +35,9 @@ class Settings(BaseSettings):
 
     @property
     def transcribe_languages(self) -> list[str]:
-        return [lang.strip() for lang in self.transcribe_language_options.split(",") if lang.strip()]
+        return [
+            lang.strip() for lang in self.transcribe_language_options.split(",") if lang.strip()
+        ]
 
 
 def get_settings() -> Settings:

@@ -13,8 +13,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    process_parser = subparsers.add_parser("process", help="Process a cooking video into recipe.json")
-    process_parser.add_argument("video", type=Path, help="Path to the pre-recorded cooking video (.mp4)")
+    process_parser = subparsers.add_parser(
+        "process", help="Process a cooking video into recipe.json"
+    )
+    process_parser.add_argument(
+        "video", type=Path, help="Path to the pre-recorded cooking video (.mp4)"
+    )
     process_parser.add_argument("--dish", required=True, help="Dish name (e.g., 'Gajar ka Halwa')")
     return parser
 

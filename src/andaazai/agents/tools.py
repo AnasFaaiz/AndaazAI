@@ -1,6 +1,7 @@
 """AWS Strands @tool definitions for targeted vision inspection and checkpoint extraction."""
 
 from pathlib import Path
+
 from strands import tool
 
 from andaazai.agents.prompts import VISION_INSPECTION_SYSTEM_PROMPT

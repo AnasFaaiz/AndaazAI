@@ -1,6 +1,7 @@
 """Pydantic schemas for the AndaazAI pipeline and target recipe.json output."""
 
 from typing import Literal
+
 from pydantic import BaseModel, Field
 
 ConfidenceLevel = Literal["high", "medium", "low"]
@@ -13,7 +14,9 @@ class ClipTimestamp(BaseModel):
 
 class Ingredient(BaseModel):
     item: str = Field(..., description="Normalized ingredient name (e.g., 'Ghee').")
-    spoken_cue: str = Field(..., description="Original verbal cue from the cook (e.g., 'thoda sa ghee').")
+    spoken_cue: str = Field(
+        ..., description="Original verbal cue from the cook (e.g., 'thoda sa ghee')."
+    )
     visual_anchor: str = Field(
         ...,
         description="Observed vessel or gesture (e.g., '1 small metal serving spoon').",

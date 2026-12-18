@@ -3,6 +3,7 @@
 import json
 import time
 import urllib.request
+
 import boto3
 
 from andaazai.config import Settings
@@ -14,7 +15,9 @@ class BatchTranscriber:
         self.settings = settings
         self.client = boto3.client("transcribe", region_name=settings.aws_region)
 
-    def transcribe_video(self, job_name: str, media_s3_uri: str, poll_interval_sec: int = 5) -> list[TranscriptSegment]:
+    def transcribe_video(
+        self, job_name: str, media_s3_uri: str, poll_interval_sec: int = 5
+    ) -> list[TranscriptSegment]:
         """Start a batch Amazon Transcribe job and return timestamped transcript segments."""
         languages = self.settings.transcribe_languages
 

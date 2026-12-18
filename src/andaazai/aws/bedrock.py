@@ -1,6 +1,7 @@
 """Amazon Bedrock Converse API wrapper for multimodal filmstrip inspection."""
 
 from pathlib import Path
+
 import boto3
 
 from andaazai.config import Settings

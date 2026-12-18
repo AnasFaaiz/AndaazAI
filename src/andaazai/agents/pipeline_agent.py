@@ -1,6 +1,7 @@
 """AWS Strands Agent that orchestrates ambiguity detection, vision tools, and recipe synthesis."""
 
 from pathlib import Path
+
 from strands import Agent
 from strands.models import BedrockModel
 
@@ -15,9 +16,7 @@ from andaazai.schemas import Recipe, TranscriptSegment
 
 def format_transcript(segments: list[TranscriptSegment]) -> str:
     """Format timestamped transcript segments for the Strands Agent."""
-    return "\n".join(
-        f"[{seg.start_sec:.1f}s - {seg.end_sec:.1f}s] {seg.text}" for seg in segments
-    )
+    return "\n".join(f"[{seg.start_sec:.1f}s - {seg.end_sec:.1f}s] {seg.text}" for seg in segments)
 
 
 def run_recipe_agent(

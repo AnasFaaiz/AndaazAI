@@ -1,8 +1,8 @@
 """End-to-end batch multimodal ETL pipeline for AndaazAI."""
 
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
-import uuid
 
 from andaazai.agents.pipeline_agent import run_recipe_agent
 from andaazai.aws.bedrock import BedrockVisionClient

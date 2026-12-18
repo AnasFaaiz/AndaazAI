@@ -1,7 +1,8 @@
 """FFmpeg-based targeted frame extraction and labeled horizontal filmstrip stitching."""
 
-from pathlib import Path
 import subprocess
+from pathlib import Path
+
 from PIL import Image, ImageDraw
 
 from andaazai.config import Settings
