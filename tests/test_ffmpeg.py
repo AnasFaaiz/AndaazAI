@@ -1,7 +1,6 @@
 """Tests for ffmpeg helpers: duration clamping, error surfacing and filmstrip layout."""
 
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -18,20 +17,6 @@ needs_ffmpeg = pytest.mark.skipif(
 
 def make_processor(**overrides: object) -> MediaProcessor:
     return MediaProcessor(Settings(_env_file=None, **overrides))
-
-
-@pytest.fixture(scope="session")
-def sample_video(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    path = tmp_path_factory.mktemp("media") / "sample.mp4"
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=duration=6:size=320x180:rate=10",
-            "-pix_fmt", "yuv420p", str(path),
-        ],
-        check=True,
-        capture_output=True,
-    )  # fmt: skip
-    return path
 
 
 def test_frame_timestamps_inside_video_are_unchanged() -> None:
