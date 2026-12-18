@@ -18,8 +18,8 @@ class Settings(BaseSettings):
     s3_bucket_name: str = Field(default="andaazai-media")
 
     # Amazon Bedrock
-    bedrock_text_model_id: str = Field(default="us.amazon.nova-pro-v1:0")
-    bedrock_vision_model_id: str = Field(default="us.amazon.nova-pro-v1:0")
+    bedrock_text_model_id: str = Field(default="apac.amazon.nova-pro-v1:0")
+    bedrock_vision_model_id: str = Field(default="apac.amazon.nova-pro-v1:0")
 
     # Amazon Transcribe
     transcribe_language_options: str = Field(default="hi-IN,en-IN")
