@@ -21,7 +21,7 @@ We treat this as a **batch multimodal ETL pipeline**, NOT a real-time video anal
 - **Storage:** Amazon S3 (raw uploaded video, extracted filmstrips, checkpoint frames, final JSON).
 - **Batch ASR:** Amazon Transcribe (`hi-IN` or multi-language `hi-IN` + `en-IN`) for word-level timestamps.
 - **Agent Orchestration:** AWS Strands Agents (Python).
-- **LLM & Vision:** Amazon Bedrock (Amazon Nova Pro by default; any multimodal Claude model enabled in the chosen region also works) for Hinglish cleanup, ambiguity detection, and multimodal filmstrip inspection. The model ID must match the region: `us.*` inference profiles only work from US regions, so with S3/Transcribe in `ap-south-1` use an `apac.*` profile or give Bedrock its own region (**open decision**, see section 6).
+- **LLM & Vision:** Amazon Bedrock (Amazon Nova Pro by default; any multimodal Claude model enabled in the chosen region also works) for Hinglish cleanup, ambiguity detection, and multimodal filmstrip inspection. The model ID must match the region: `us.*` inference profiles only work from US regions, so with S3/Transcribe in `ap-south-1` this project uses the `apac.amazon.nova-pro-v1:0` profile (decided; Bedrock invocation is still unverified pending account verification).
 - **Media Processing:** FFmpeg (local/Lambda) for targeted frame extraction and contact-sheet stitching.
 
 ---
@@ -91,7 +91,6 @@ Frame URLs in `visual_checkpoint` are attached by code after synthesis (the LLM 
 3. Synthesis call → `Recipe`, then code attaches the real checkpoint frame URIs.
 
 **Open decisions:**
-- Bedrock region / inference profile (`apac.*` in `ap-south-1` vs a separate `bedrock_region`).
 - Filmstrip layout: single horizontal strip (spec) vs a grid, given the model may downscale ~3200px-wide images.
 - How end users open frames: presigned URLs vs a public frames prefix (`s3://` links are not browser-viewable).
 - Golden `recipe.json` for the Dadi demo video to use as the eval baseline.

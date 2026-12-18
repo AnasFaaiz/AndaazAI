@@ -52,8 +52,7 @@ andaazai process path/to/video.mp4 --dish "Gajar ka Halwa"   # real run
 
 ## Known issues / TODO
 Found in the scaffold review and not fixed yet. Don't build on these parts as if they work, and remove an item once it is fixed.
-- `agents/pipeline_agent.py`: `agent.structured_output(Recipe, ...)` likely skips the tool loop, so `inspect_moment` may never run. Run `agent(prompt)` first, then `structured_output`. Pin `strands-agents`; `>=0.1.0` is too loose.
-- Model ID `us.amazon.nova-pro-v1:0` is a US inference profile but the default region is `ap-south-1`. Use an `apac.*` profile, or add a separate `bedrock_region`.
+- `agents/pipeline_agent.py`: uses the deprecated `Agent.structured_output()`. In Strands 1.70, pass `structured_output_model=` when invoking the agent instead. Planned refactor replaces this with a deterministic three-stage flow.
 - `media/ffmpeg.py`: `build_filmstrip` doesn't clamp `t+5s` to the video duration (use ffprobe), and `extract_frame` hides ffmpeg stderr on failure.
 - Ambiguity detection is folded into one agent, and `AmbiguousMoment` and `MomentInspectionResult` are unused. Target design: structured flagging call (validate 5–10 moments) → deterministic `inspect_moment` loop → synthesis call.
 - The LLM currently writes `before_frame_url` and `ready_frame_url`. Code should attach the real S3 URIs after synthesis.
