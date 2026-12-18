@@ -50,7 +50,7 @@ def run_pipeline(
 
     # 2. Transcribe
     transcript = transcriber.transcribe_video(
-        job_name=job_id,
+        job_id=job_id,
         media_s3_uri=video_s3_uri,
     )
 
@@ -60,7 +60,7 @@ def run_pipeline(
         job_id=job_id,
         local_video_path=video_path,
         work_dir=work_dir,
-        transcript=transcript,
+        transcript=transcript.segments,
         settings=cfg,
         s3=s3,
         media=media,

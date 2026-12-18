@@ -80,6 +80,20 @@ class TranscriptSegment(BaseModel):
     text: str
 
 
+class TranscriptWord(BaseModel):
+    start_sec: float
+    end_sec: float
+    text: str
+    confidence: float | None = None
+
+
+class Transcript(BaseModel):
+    """Parsed Transcribe output: sentence-level segments for the LLM, words for clip timing."""
+
+    segments: list[TranscriptSegment] = Field(default_factory=list)
+    words: list[TranscriptWord] = Field(default_factory=list)
+
+
 class AmbiguousMoment(BaseModel):
     timestamp_sec: float
     spoken_quote: str

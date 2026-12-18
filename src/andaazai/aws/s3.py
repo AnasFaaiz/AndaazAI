@@ -33,6 +33,11 @@ class S3Storage:
         )
         return f"s3://{self.bucket}/{s3_key}"
 
+    def read_text(self, s3_key: str) -> str:
+        """Read an S3 object and return its body decoded as UTF-8 text."""
+        obj = self.client.get_object(Bucket=self.bucket, Key=s3_key)
+        return obj["Body"].read().decode("utf-8")
+
     def download_file(self, s3_key: str, local_path: Path) -> Path:
         """Download an S3 object to a local path."""
         local_path.parent.mkdir(parents=True, exist_ok=True)

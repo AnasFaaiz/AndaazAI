@@ -1,0 +1,23 @@
+{
+  "jobName": "andaazai-sample-abc123",
+  "status": "COMPLETED",
+  "results": {
+    "transcripts": [{"transcript": "थोड़ा सा घी डालो. अब गाजर डाल दो."}],
+    "items": [
+      {"start_time": "0.5", "end_time": "0.9", "type": "pronunciation", "alternatives": [{"confidence": "0.98", "content": "थोड़ा"}]},
+      {"start_time": "0.9", "end_time": "1.1", "type": "pronunciation", "alternatives": [{"confidence": "0.95", "content": "सा"}]},
+      {"start_time": "1.1", "end_time": "1.4", "type": "pronunciation", "alternatives": [{"confidence": "0.99", "content": "घी"}]},
+      {"start_time": "1.4", "end_time": "1.9", "type": "pronunciation", "alternatives": [{"confidence": "0.97", "content": "डालो"}]},
+      {"type": "punctuation", "alternatives": [{"confidence": "0.0", "content": "."}]},
+      {"start_time": "4.0", "end_time": "4.2", "type": "pronunciation", "alternatives": [{"confidence": "0.96", "content": "अब"}]},
+      {"start_time": "4.2", "end_time": "4.6", "type": "pronunciation", "alternatives": [{"confidence": "0.99", "content": "गाजर"}]},
+      {"start_time": "4.6", "end_time": "4.8", "type": "pronunciation", "alternatives": [{"confidence": "0.94", "content": "डाल"}]},
+      {"start_time": "4.8", "end_time": "5.0", "type": "pronunciation", "alternatives": [{"confidence": "0.97", "content": "दो"}]},
+      {"type": "punctuation", "alternatives": [{"confidence": "0.0", "content": "."}]}
+    ],
+    "audio_segments": [
+      {"id": 0, "transcript": "थोड़ा सा घी डालो.", "start_time": "0.5", "end_time": "1.9", "items": [0, 1, 2, 3, 4]},
+      {"id": 1, "transcript": "अब गाजर डाल दो.", "start_time": "4.0", "end_time": "5.0", "items": [5, 6, 7, 8, 9]}
+    ]
+  }
+}
