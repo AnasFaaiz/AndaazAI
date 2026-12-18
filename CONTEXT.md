@@ -96,3 +96,14 @@ Frame URLs in `visual_checkpoint` are attached by code after synthesis (the LLM 
 - Whether the single-row filmstrip is readable enough for the model (needs a real Bedrock run).
 - How end users open frames: presigned URLs vs a public frames prefix (`s3://` links are not browser-viewable).
 - Golden `recipe.json` for the Dadi demo video to use as the eval baseline.
+
+**AWS setup (no secrets here):** a named CLI profile `andaazai` (select it with `export AWS_PROFILE=andaazai`), region `ap-south-1`, a private S3 bucket whose name is in the gitignored `.env`. IAM, S3 and Transcribe listing work. Bedrock `Converse` returns `ValidationException: Operation not allowed` for every Nova model in `ap-south-1` and `us-east-1`, and Service Quotas shows cross-region inference quotas at 0 (not adjustable by the user). An AWS support case is open; the account's plan type (free vs paid) is unconfirmed.
+
+## 7. Resume Here (next steps, in order)
+
+1. **Check the AWS support case** for the Bedrock block, and ask the hackathon organizers to escalate. Retest with one small `aws bedrock-runtime converse` call (see the known-issues note in `AGENTS.md`).
+2. **Run the real Transcribe test.** Needs a 10–30s Hindi/Hinglish clip at `samples/clip.*` (gitignored). Upload it to `jobs/transcribe-test/raw/`, run one job with `hi-IN` + `en-IN`, then replace `tests/fixtures/transcribe_sample.json` with the real output and fix `parse_transcript` if the shape differs. Costs well under a cent.
+3. **When Bedrock works:** run `andaazai process <video> --dish "Gajar ka Halwa"` on a short real video, inspect the filmstrips and `recipe.json` under `.andaazai_work/<job_id>/`, then tune the prompts in `agents/prompts.py` and the filmstrip layout.
+4. **Later, if time allows:** presigned URLs for frame links, a golden `recipe.json` for evaluation, and a fallback vision provider if Bedrock stays blocked.
+
+Until Bedrock is unblocked, `andaazai process VIDEO --dish ... --dry-run` demos the full flow with clearly labeled canned output.

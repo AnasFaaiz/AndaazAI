@@ -57,7 +57,7 @@ andaazai process path/to/video.mp4 --dish "Gajar ka Halwa"             # real ru
 ## Known issues / TODO
 Offline code is done and tested; what is **unverified against real AWS** is listed here. Remove an item once it is verified.
 - **Bedrock invocation is blocked on the account** (cross-region quotas = 0, "Operation not allowed"; AWS support case open). The vision and LLM path has only run against fakes. Prompts in `agents/prompts.py` are untuned.
-- **Transcribe parser is unverified.** `tests/fixtures/transcribe_sample.json` is hand-written from the documented output shape. After the first real run, replace it with real output and fix the parser if the shape differs.
+- **Transcribe parser is unverified.** The real test is pending a short Hindi clip in `samples/` (see `CONTEXT.md` section 7). `tests/fixtures/transcribe_sample.json` is hand-written from the documented output shape. After the first real run, replace it with real output and fix the parser if the shape differs.
 - Filmstrip default (single row, 240px tall, ~2100px wide) is untested with a real model. If labels or detail are unreadable, try `FILMSTRIP_LAYOUT=grid` or a different frame height.
 - Frame URLs in `recipe.json` are `s3://` URIs (private bucket, not browser-viewable). Presigned URLs are not implemented yet.
 - No golden `recipe.json` for the demo video to evaluate against.
