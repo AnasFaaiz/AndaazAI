@@ -21,14 +21,14 @@ We treat this as a **batch multimodal ETL pipeline**, NOT a real-time video anal
 - **Storage:** Amazon S3 (raw uploaded video, extracted filmstrips, checkpoint frames, final JSON).
 - **Batch ASR:** Amazon Transcribe (`hi-IN` or multi-language `hi-IN` + `en-IN`) for word-level timestamps.
 - **Agent Orchestration:** AWS Strands Agents (Python).
-- **LLM & Vision:** Amazon Bedrock (Amazon Nova Pro / Claude 3.5 Sonnet) for Hinglish cleanup, ambiguity detection, and multimodal filmstrip inspection.
+- **LLM & Vision:** Amazon Bedrock (Amazon Nova Pro by default; any multimodal Claude model enabled in the chosen region also works) for Hinglish cleanup, ambiguity detection, and multimodal filmstrip inspection. The model ID must match the region: `us.*` inference profiles only work from US regions, so with S3/Transcribe in `ap-south-1` use an `apac.*` profile or give Bedrock its own region (**open decision**, see section 6).
 - **Media Processing:** FFmpeg (local/Lambda) for targeted frame extraction and contact-sheet stitching.
 
 ---
 
 ## 4. End-to-End Pipeline Flow
 1. **Ingest:** User uploads a single pre-recorded cooking video (`video.mp4`) to S3 along with the dish name (e.g., `Gajar ka Halwa`).
-2. **Transcribe:** Run batch Amazon Transcribe job → retrieve timestamped transcript segments.
+2. **Transcribe:** Run batch Amazon Transcribe job → retrieve timestamped transcript segments. (Word-level `items` are available for tight clip boundaries; the scaffold currently uses sentence-level `audio_segments`.)
 3. **Ambiguity Detection (Strands Agent):**
    - Agent reads the full noisy transcript and repairs cooking domain terms.
    - Identifies **5–10 underspecified timestamps**: vague quantities ("thoda sa", "andaaz se"), deictic references ("ab ye daal do"), and visual state cues ("rang badal jaye", "ghee chhod de").
@@ -75,3 +75,23 @@ We treat this as a **batch multimodal ETL pipeline**, NOT a real-time video anal
     }
   ]
 }
+```
+
+Frame URLs in `visual_checkpoint` are attached by code after synthesis (the LLM supplies step times only), and `end_sec` must be `>= start_sec`.
+
+---
+
+## 6. Status & Open Decisions
+
+**Status:** the scaffold exists under `src/andaazai/` (see `AGENTS.md` for the repo map, commands, conventions and known issues). It has not yet been run end to end against AWS; only the schema test exists.
+
+**Target pipeline shape (decided):** keep stage 3 explicit instead of one free-running agent:
+1. Structured LLM call → `list[AmbiguousMoment]` (validate 5–10 entries).
+2. Deterministic loop over flagged moments → `inspect_moment` → `MomentInspectionResult` (parallelizable, cacheable).
+3. Synthesis call → `Recipe`, then code attaches the real checkpoint frame URIs.
+
+**Open decisions:**
+- Bedrock region / inference profile (`apac.*` in `ap-south-1` vs a separate `bedrock_region`).
+- Filmstrip layout: single horizontal strip (spec) vs a grid, given the model may downscale ~3200px-wide images.
+- How end users open frames: presigned URLs vs a public frames prefix (`s3://` links are not browser-viewable).
+- Golden `recipe.json` for the Dadi demo video to use as the eval baseline.
