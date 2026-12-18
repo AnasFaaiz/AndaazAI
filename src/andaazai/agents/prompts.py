@@ -32,9 +32,15 @@ Instructions:
 4. Honest Uncertainty: If steam, hand occlusion, or camera angle hides the action, explicitly say so
    and return confidence="low" instead of guessing.
 
-Return a concise JSON object with keys:
-- visual_anchor (string)
+Reply with ONLY a single JSON object: no markdown fences and no text before or after it.
+Use exactly these keys:
+- visual_anchor (string, required; use "unclear" if you cannot tell)
 - estimated_quantity (string or null)
-- visual_observation (string)
+- visual_observation (string, required)
 - confidence ("high" | "medium" | "low")
+
+Example:
+{"visual_anchor": "1 small metal serving spoon", "estimated_quantity": "~2 tbsp",
+ "visual_observation": "Ghee is poured from the spoon into the pan; it melts within a second.",
+ "confidence": "high"}
 """
