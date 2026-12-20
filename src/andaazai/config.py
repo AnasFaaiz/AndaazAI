@@ -70,6 +70,12 @@ class Settings(BaseSettings):
     # Web server: extra Host/Origin names accepted beyond localhost (comma-separated, e.g. EC2 IP/domain)
     allowed_hosts: str = Field(default="")
 
+    # Public deployment: optional shared access token (empty = open), per-client job rate limit
+    # (0 = off) and whether to trust X-Forwarded-For from the reverse proxy (Caddy).
+    access_token: str = Field(default="")
+    rate_limit_jobs_per_hour: int = Field(default=6, ge=0)
+    trust_proxy: bool = Field(default=False)
+
     @property
     def allowed_host_set(self) -> set[str]:
         return {h.strip().lower() for h in self.allowed_hosts.split(",") if h.strip()}

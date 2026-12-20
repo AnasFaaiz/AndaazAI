@@ -30,7 +30,16 @@ from andaazai.ingest import (
     validate_youtube_url,
 )
 from andaazai.pipeline import PipelineResult, run_pipeline
-from andaazai.web.page import HOME_HTML, HOME_NAV
+from andaazai.web.page import HOME_HTML, HOME_NAV, LOGIN_HTML
+from andaazai.web.security import (
+    COOKIE_MAX_AGE,
+    COOKIE_NAME,
+    RateLimiter,
+    auth_cookie_value,
+    bearer_matches,
+    cookie_matches,
+    token_matches,
+)
 
 log = logging.getLogger(__name__)
 
@@ -64,6 +73,7 @@ class AppState:
         self.resolver = resolver
         self.duration_fn = duration_fn
         self.allowed_hosts = LOOPBACK | settings.allowed_host_set | (extra_hosts or set())
+        self.rate_limiter = RateLimiter(settings.rate_limit_jobs_per_hour)
         self.jobs: dict[str, dict] = {}
         self.active: str | None = None
         self.lock = threading.Lock()
@@ -206,6 +216,41 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             host = raw[: raw.index("]") + 1] if raw.startswith("[") else raw.split(":")[0]
             return host in state.allowed_hosts
 
+        def _client_ip(self) -> str:
+            if state.settings.trust_proxy:
+                forwarded = self.headers.get("X-Forwarded-For", "")
+                if forwarded:
+                    return forwarded.split(",")[-1].strip()  # the hop our own proxy appended
+            return self.client_address[0]
+
+        def _authorized(self) -> bool:
+            token = state.settings.access_token
+            if not token:
+                return True
+            return cookie_matches(self.headers.get("Cookie"), token) or bearer_matches(
+                self.headers.get("Authorization"), token
+            )
+
+        def _secure_request(self) -> bool:
+            return self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+
+        def _login(self) -> None:
+            token = state.settings.access_token
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                supplied = str(
+                    json.loads(self.rfile.read(min(length, 4096)) or b"{}").get("token", "")
+                )
+            except (ValueError, AttributeError):
+                return self._fail(400, 'Send JSON like {"token": "..."}.', close=True)
+            if not token or not token_matches(supplied, token):
+                return self._fail(401, "That access token is not correct.", close=True)
+            cookie = (
+                f"{COOKIE_NAME}={auth_cookie_value(token)}; Path=/; HttpOnly; SameSite=Lax; "
+                f"Max-Age={COOKIE_MAX_AGE}" + ("; Secure" if self._secure_request() else "")
+            )
+            self._send(200, b'{"ok": true}', "application/json", extra={"Set-Cookie": cookie})
+
         def _origin_ok(self) -> bool:
             origin = self.headers.get("Origin")
             return origin is None or urlparse(origin).netloc == self.headers.get("Host")
@@ -216,6 +261,12 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 return self._fail(HTTPStatus.MISDIRECTED_REQUEST, "Unknown host.")
             parsed = urlparse(self.path)
             path = parsed.path
+            if path == "/api/health":  # always open: Docker healthcheck and deploy smoke test
+                return self._json(200, {"ok": True})
+            if not self._authorized():
+                if path == "/":
+                    return self._send(200, LOGIN_HTML.encode("utf-8"), "text/html; charset=utf-8")
+                return self._fail(401, "Access token required.")
             if path == "/":
                 return self._send(200, HOME_HTML.encode("utf-8"), "text/html; charset=utf-8")
             if path == "/api/config":
@@ -294,6 +345,24 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             if not self._host_ok() or not self._origin_ok():
                 return self._fail(HTTPStatus.FORBIDDEN, "Request not allowed.", close=True)
             parsed = urlparse(self.path)
+            if parsed.path == "/api/login":
+                return self._login()
+            if not self._authorized():
+                return self._fail(401, "Access token required.", close=True)
+            if parsed.path in {"/api/process", "/api/process-url"}:
+                wait = state.rate_limiter.retry_after(self._client_ip())
+                if wait:
+                    self.close_connection = True
+                    return self._send(
+                        429,
+                        json.dumps(
+                            {
+                                "error": f"Too many videos from your address. Try again in {wait // 60 + 1} min."
+                            }
+                        ).encode("utf-8"),
+                        "application/json",
+                        extra={"Retry-After": str(wait)},
+                    )
             if parsed.path == "/api/process":
                 return self._post_upload(parse_qs(parsed.query))
             if parsed.path == "/api/process-url":
@@ -313,6 +382,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 job_id = state.start_job(source, dish)
             except JobBusy as exc:
                 return self._fail(409, str(exc), close=True)
+            state.rate_limiter.record(self._client_ip())
             self._json(202, {"job_id": job_id})
 
         def _post_upload(self, query: dict[str, list[str]]) -> None:

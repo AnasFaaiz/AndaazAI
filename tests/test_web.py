@@ -420,3 +420,76 @@ def test_dish_less_upload_starts_a_job(app, sample_video: Path) -> None:
     )
     assert status == 202, data
     assert wait_done(port, json.loads(data)["job_id"])["status"] == "done"
+
+
+# --- access gate, rate limit, health --------------------------------------------------------
+
+
+def make_gated_app(tmp_path: Path, **overrides):
+    cfg = Settings(_env_file=None, local_work_dir=tmp_path / "work", **overrides)
+    server, state = create_server(cfg, port=0, dry_run=True)
+    state.pipeline_fn = lambda *a, **k: None
+    state.resolver = lambda url, dest, settings: Path("v.mp4")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, state
+
+
+def test_health_is_always_open_and_gate_blocks_the_rest(tmp_path: Path) -> None:
+    server, _ = make_gated_app(tmp_path, access_token="s3cret")
+    port = server.server_address[1]
+    try:
+        assert call(port, "GET", "/api/health")[0] == 200
+        status, _, body = call(port, "GET", "/")
+        assert status == 200 and b"access token" in body.lower()
+        assert call(port, "GET", "/api/recipes")[0] == 401
+        post = json.dumps({"url": "https://youtu.be/a", "dish": "H"})
+        assert call(port, "POST", "/api/process-url", body=post)[0] == 401
+    finally:
+        server.shutdown()
+
+
+def test_login_sets_cookie_and_bearer_works(tmp_path: Path) -> None:
+    server, _ = make_gated_app(tmp_path, access_token="s3cret")
+    port = server.server_address[1]
+    try:
+        assert call(port, "POST", "/api/login", body=json.dumps({"token": "nope"}))[0] == 401
+        status, headers, _ = call(port, "POST", "/api/login", body=json.dumps({"token": "s3cret"}))
+        assert status == 200
+        cookie = headers["Set-Cookie"].split(";")[0]
+        assert "s3cret" not in cookie  # only a derived value is stored
+        assert "HttpOnly" in headers["Set-Cookie"]
+        assert call(port, "GET", "/api/recipes", headers={"Cookie": cookie})[0] == 200
+        auth = {"Authorization": "Bearer s3cret"}
+        assert call(port, "GET", "/api/recipes", headers=auth)[0] == 200
+    finally:
+        server.shutdown()
+
+
+def test_rate_limit_returns_429_with_retry_after(tmp_path: Path) -> None:
+    server, state = make_gated_app(tmp_path, rate_limit_jobs_per_hour=1)
+    port = server.server_address[1]
+    body = json.dumps({"url": "https://youtu.be/a", "dish": "H"})
+    try:
+        assert call(port, "POST", "/api/process-url", body=body)[0] == 202
+        for _ in range(50):  # wait for the job so the next refusal is the limiter, not "busy"
+            if state.active is None:
+                break
+            time.sleep(0.1)
+        status, headers, _ = call(port, "POST", "/api/process-url", body=body)
+        assert status == 429 and int(headers["Retry-After"]) > 0
+    finally:
+        server.shutdown()
+
+
+def test_rate_limiter_window_and_off_switch() -> None:
+    from andaazai.web.security import RateLimiter
+
+    limiter = RateLimiter(2, window_sec=0.2)
+    limiter.record("a")
+    limiter.record("a")
+    assert limiter.retry_after("a") > 0 and limiter.retry_after("b") == 0
+    time.sleep(0.25)
+    assert limiter.retry_after("a") == 0
+    off = RateLimiter(0)
+    off.record("a")
+    assert off.retry_after("a") == 0

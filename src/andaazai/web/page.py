@@ -254,3 +254,31 @@ loadList();
 })();
 </script></body></html>
 """
+
+LOGIN_HTML = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AndaazAI \u2013 access</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#16120e;color:#f3ebe0;
+font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+form{width:min(92vw,360px);background:#211b15;border:1px solid #3a3027;border-radius:16px;padding:28px}
+h1{margin:0 0 6px;font-size:22px}p{margin:0 0 18px;color:#b9ab9a;font-size:14px}
+input{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #3a3027;
+background:#16120e;color:inherit;font-size:16px}
+button{margin-top:12px;width:100%;padding:12px;border:0;border-radius:10px;background:#f08c3c;
+color:#2a1503;font-weight:700;font-size:16px;cursor:pointer}
+#err{color:#f5a3a3;font-size:14px;min-height:20px;margin-top:10px}
+</style></head><body>
+<form id="f"><h1>AndaazAI</h1><p>Enter the access token to continue.</p>
+<input id="t" type="password" placeholder="Access token" autocomplete="current-password" autofocus>
+<button type="submit">Continue</button><div id="err" role="alert"></div></form>
+<script>
+document.getElementById("f").addEventListener("submit",function(e){
+e.preventDefault();var err=document.getElementById("err");err.textContent="";
+fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},
+body:JSON.stringify({token:document.getElementById("t").value})})
+.then(function(r){if(r.ok){location.reload();}else{return r.json().then(function(j){
+err.textContent=j.error||"Could not sign in.";});}})
+.catch(function(){err.textContent="Network error. Try again.";});});
+</script></body></html>
+"""
