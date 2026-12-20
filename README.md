@@ -33,6 +33,8 @@ andaazai process path/to/video.mp4 --dish "Gajar ka Halwa" --dry-run
 andaazai process path/to/video.mp4 --dish "Gajar ka Halwa"
 ```
 
+Tune prompts without paying for Transcribe again: `andaazai process video.mp4 --resume .andaazai_work/<job_id>` reuses the saved transcript, flagged moments and inspections (delete `flagged.json` or `inspections.json` to redo that stage); `--from-transcript <file>` supplies a transcript directly.
+
 Check a result against the golden draft with `andaazai evaluate .andaazai_work/<job_id>` (a loose, offline score, not a gate), and compare filmstrip layouts with `andaazai compare-layouts`.
 
 Intermediate results (`flagged.json`, `inspections.json`, filmstrips) are saved under `.andaazai_work/<job_id>/`.
@@ -71,4 +73,20 @@ src/andaazai/
 - **Models.** Bedrock is blocked on the hackathon account; set `MODEL_PROVIDER=gemini` and `GEMINI_API_KEY` in `.env` to use the Gemini fallback.
 - **YouTube.** Downloads use `yt-dlp`, which breaks when YouTube changes, and may be restricted by YouTube's terms. Keep a local file such as `samples/gajar_halwa.mp4` as a backup for live demos.
 - **Presigned frame links expire** (`PRESIGN_EXPIRY_SEC`, default 1 hour). `recipe.html` prefers the local frame copies in the job folder, so it keeps working offline.
-- **Web app** is local-only (binds to `127.0.0.1`), has no user accounts, and its prompts and filmstrip layout (single row, 240px) are untuned against real footage.
+- **Web app** has no user accounts and runs one job at a time; bind to `127.0.0.1` locally or set `ALLOWED_HOSTS` when deploying behind EC2/Docker.
+
+## Deploy on AWS EC2 (Docker)
+
+1. **Launch an EC2 instance** (`t3.micro` Free Tier, Ubuntu 24.04, `ap-south-1`, open inbound TCP `8000` or `80`/`443` in the Security Group).
+2. **Attach an IAM Instance Role** with S3 (your bucket), Amazon Transcribe, and Bedrock permissions so `boto3` inside the container needs no static AWS keys. Set IMDSv2 hop limit to `2` so Docker can reach the instance metadata service:
+   ```bash
+   aws ec2 modify-instance-metadata-options --instance-id <i-xxxx> --http-put-response-hop-limit 2
+   ```
+3. **Install Docker & run:**
+   ```bash
+   git clone <repo-url> && cd andaazai
+   cp .env.example .env
+   # Set S3_BUCKET_NAME, MODEL_PROVIDER=gemini, GEMINI_API_KEY, and ALLOWED_HOSTS=<your-ec2-public-ip>
+   docker compose up -d --build
+   ```
+   Open `http://<your-ec2-public-ip>:8000/`. Generated recipes and frames persist in the `andaazai_work` Docker volume.
