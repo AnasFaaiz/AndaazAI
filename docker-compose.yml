@@ -1,0 +1,14 @@
+services:
+  andaazai:
+    build: .
+    container_name: andaazai
+    ports:
+      - "${PORT:-8000}:8000"
+    env_file:
+      - .env
+    volumes:
+      - andaazai_work:/app/.andaazai_work
+    restart: unless-stopped
+
+volumes:
+  andaazai_work:

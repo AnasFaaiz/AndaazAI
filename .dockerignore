@@ -1,0 +1,13 @@
+.git/
+.venv/
+venv/
+.env
+.andaazai_work/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+samples/*.mp4
+samples/*.mov
+samples/*.mkv
+tests/
