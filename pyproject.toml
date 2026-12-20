@@ -15,6 +15,7 @@ dependencies = [
     "pydantic-settings>=2.6.0",
     "Pillow>=10.4.0",
     "python-dotenv>=1.0.1",
+    "yt-dlp>=2025.1.1",  # downloads YouTube URLs for `process` and `serve`
 ]
 
 [project.optional-dependencies]
