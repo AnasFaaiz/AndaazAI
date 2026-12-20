@@ -39,8 +39,12 @@ class Ingredient(BaseModel):
 
 
 class VisualCheckpoint(BaseModel):
-    before_frame_url: str = Field(..., description="S3 URI of the 'before' state frame.")
-    ready_frame_url: str = Field(..., description="S3 URI of the 'ready' state frame.")
+    before_frame_url: str = Field(
+        ..., description="URL of the 'before' state frame (presigned HTTPS or s3://)."
+    )
+    ready_frame_url: str = Field(
+        ..., description="URL of the 'ready' state frame (presigned HTTPS or s3://)."
+    )
     what_to_look_for: str = Field(
         ...,
         description="Visual cues telling the cook when the step is complete.",
@@ -69,6 +73,10 @@ class Recipe(BaseModel):
     )
     ingredients: list[Ingredient] = Field(default_factory=list)
     steps: list[RecipeStep] = Field(default_factory=list)
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Honest caveats about the result, e.g. sparse narration. Empty when none.",
+    )
 
 
 # --- Internal Pipeline Models ---
@@ -104,7 +112,7 @@ class AmbiguousMoment(BaseModel):
 class FlaggedMoments(BaseModel):
     """Stage 1 output: moments where the narration is underspecified (1-10, aim for 5-10)."""
 
-    moments: list[AmbiguousMoment] = Field(..., min_length=1, max_length=10)
+    moments: list[AmbiguousMoment] = Field(..., min_length=1, max_length=30)
 
 
 class MomentInspectionResult(BaseModel):
