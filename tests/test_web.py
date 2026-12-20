@@ -271,7 +271,9 @@ def test_state_job_failure_is_reported(tmp_path: Path) -> None:
         if job and job["status"] == "error":
             break
         time.sleep(0.1)
-    assert job and job["status"] == "error" and "kaboom" in job["error"]
+    assert job and job["status"] == "error"
+    assert job["error"]["code"] == "internal_error" and job["error"]["ref"]
+    assert "kaboom" not in json.dumps(job)  # the raw message stays in the log
 
 
 # --- homepage, progress, navigation ---

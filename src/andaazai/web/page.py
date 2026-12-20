@@ -61,6 +61,8 @@ font-variant-numeric:tabular-nums}
 #status{margin:.8rem 0 0;text-align:center;min-height:1.5em;color:var(--muted)}
 #status.err{color:var(--bad);font-weight:700}
 .failbox{margin-top:.8rem;text-align:center}
+.failbox .hintline{color:var(--fg);font-size:.95rem;margin:0 0 .6rem}
+.failbtns{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center}
 h2.sec{font-size:1.4rem;letter-spacing:-.01em;margin:3.2rem 0 1.1rem;text-align:center}
 .how{display:grid;grid-template-columns:repeat(4,1fr);gap:1rem}
 .how div{padding:1.1rem}
@@ -131,8 +133,10 @@ HOME_HTML = (
 aria-valuemax="100" aria-valuenow="0"><div class="fill" id="fill"></div></div>
 <div class="barmeta"><span id="pct">0%</span><span id="elapsed"></span></div></div>
 <div id="status" role="status" aria-live="polite"></div>
-<div class="failbox" id="failbox" hidden><button type="button" class="btn btn-secondary" id="toUpload">
-Upload the video file instead</button></div>
+<div class="failbox" id="failbox" hidden><p class="hintline" id="failHint"></p>
+<div class="failbtns"><button type="button" class="btn btn-primary" id="retry" hidden>Try again</button>
+<button type="button" class="btn btn-secondary" id="toUpload" hidden>Upload the video file instead</button>
+<button type="button" class="btn btn-ghost" id="copyInfo">Copy error details</button></div></div>
 </form>
 
 <h2 class="sec">How AndaazAI works</h2>
@@ -158,7 +162,7 @@ var MB=1048576,STAGES=['video','transcribing','inspecting','building'];
 function mode(){return document.querySelector('input[name=src]:checked').value}
 function setStatus(t,err){var s=$('status');s.textContent=t;s.className=err?'err':''}
 function fieldErr(id,msg){$(id).textContent=msg||'';var f=$(id).closest('.field');if(f)f.classList.toggle('bad',!!msg)}
-function clearErrs(){fieldErr('urlErr','');fieldErr('fileErr','');$('failbox').hidden=true}
+function clearErrs(){fieldErr('urlErr','');fieldErr('fileErr','');$('failbox').hidden=true;$('failHint').textContent='';lastErr=null}
 function size(n){return n>=MB?(n/MB).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB'}
 var RANGE=[[0,15],[15,50],[50,85],[85,98]],TAU=[20,45,40,15],bar={idx:0,frac:null,upload:null,t0:0,shown:0,run:null,begin:0,fixed:null};
 function barTarget(){
@@ -193,7 +197,24 @@ function stepper(idx,failed){
     li.className=failed&&i===idx?'err':(i<idx?'done':(i===idx?'active':''));
     li.firstChild.textContent=(i<idx)?'\\u2713':(failed&&i===idx?'!':String(i+1));});}
 function done(){stepper(4);barStop('ok');}
-function fail(msg,idx){setStatus(msg,true);$('failbox').hidden=(mode()!=='url');stepper(idx||0,true);barStop('err');busy=false;$('go').disabled=false}
+var lastErr=null,lastJob=null,pollFails=0;
+function showErr(info,idx){
+  lastErr=info;setStatus(info.message||'Something went wrong.',true);
+  $('failHint').textContent=info.hint||'';
+  var swap=mode()==='url'&&/^(youtube_|download_|live_|unsupported_link)/.test(info.code||'');
+  $('retry').hidden=!(info.retryable&&lastJob);$('toUpload').hidden=!swap;
+  $('copyInfo').hidden=!(info.code||info.ref);$('copyInfo').textContent='Copy error details';
+  $('failbox').hidden=false;stepper(idx||0,true);barStop('err');busy=false;$('go').disabled=false}
+function fail(msg,idx){showErr({message:msg,hint:'',code:'',retryable:false},idx)}
+$('copyInfo').addEventListener('click',function(){if(!lastErr)return;
+  var t='AndaazAI error '+(lastErr.code||'unknown')+(lastErr.ref?' ref '+lastErr.ref:'')+': '+(lastErr.message||'');
+  var done=function(){$('copyInfo').textContent='Copied'};
+  try{navigator.clipboard.writeText(t).then(done,function(){window.prompt('Copy this:',t)})}catch(x){window.prompt('Copy this:',t)}});
+$('retry').addEventListener('click',function(){if(!lastJob||busy)return;
+  clearErrs();setStatus('');busy=true;$('go').disabled=true;barStart();stepper(1);barStage(1);setStatus('Trying again...');
+  var xhr=new XMLHttpRequest();xhr.open('POST','/api/jobs/'+encodeURIComponent(lastJob)+'/retry');
+  xhr.setRequestHeader('Content-Type','application/json');
+  xhr.onload=function(){started(xhr,false)};xhr.onerror=function(){fail('Could not reach the server.',0)};xhr.send('{}')});
 function pick(file){
   if(!file)return;
   if(cfg.max_upload_mb&&file.size>cfg.max_upload_mb*MB){
@@ -250,23 +271,34 @@ fetch('/api/config').then(function(r){return r.json()}).then(function(c){cfg=c;
   $('dropHint').textContent='mp4, mov, mkv or webm, up to '+c.max_upload_mb+' MB';
   $('eta').textContent='Videos up to '+c.max_video_minutes+' minutes. Usually a few minutes of processing.';});
 
-function poll(id,isUrl){fetch('/api/jobs/'+encodeURIComponent(id)).then(function(r){return r.json()}).then(function(j){
+function poll(id,isUrl){lastJob=id;fetch('/api/jobs/'+encodeURIComponent(id)).then(function(r){
+  if(r.status===404)throw {gone:true};return r.json()}).then(function(j){
+  pollFails=0;
   if(j.status==='done'){setStatus('Done. Opening your recipe...');done();
     location.href='/w/'+encodeURIComponent(id)+'/recipe.html';return}
-  if(j.status==='error'){fail('Failed: '+j.error,Math.max(0,STAGES.indexOf(j.stage||'video')));return}
+  if(j.status==='error'){var e=(j.error&&typeof j.error==='object')?j.error:{message:String(j.error||'The job failed.')};
+    showErr(e,Math.max(0,STAGES.indexOf(j.stage||'video')));return}
   var idx=0,msg='Queued...';
   if(j.status==='downloading'){msg='Downloading the video...'}
   else if(j.status==='running'){idx=Math.max(1,STAGES.indexOf(j.stage||'transcribing'));
     msg=['','Transcribing the audio...','Finding vague moments and inspecting them...','Writing your recipe...'][idx]}
   stepper(idx);barStage(idx,j.fraction);setStatus(msg);setTimeout(function(){poll(id,isUrl)},1500);
-  }).catch(function(){setTimeout(function(){poll(id,isUrl)},3000)});}
+  }).catch(function(e){
+    if(e&&e.gone){showErr({message:'We lost track of this video. The server may have restarted.',
+      hint:'Check Recent recipes below, or start it again.',code:'job_lost',retryable:false},0);return}
+    pollFails++;
+    if(pollFails>=40){showErr({message:'Lost connection to the server.',hint:'Check your connection, then reload this page.',
+      code:'connection_lost',retryable:false},0);return}
+    if(pollFails>=3)setStatus('Connection problem. Still trying...');
+    setTimeout(function(){poll(id,isUrl)},3000)});}
 function started(xhr,isUrl){var r={};try{r=JSON.parse(xhr.responseText)}catch(e){}
-  if(xhr.status===202&&r.job_id){bar.upload=null;stepper(isUrl?0:1);barStage(isUrl?0:1);setStatus('Started.');poll(r.job_id,isUrl)}
-  else{fail(r.error||('Request failed ('+xhr.status+')'),0)}}
+  if(xhr.status===202&&r.job_id){bar.upload=null;pollFails=0;stepper(isUrl?0:1);barStage(isUrl?0:1);setStatus('Started.');poll(r.job_id,isUrl)}
+  else{showErr({message:r.error||('Request failed ('+xhr.status+')'),hint:r.hint||'',code:r.code||'',ref:r.ref||'',
+    retryable:false},0)}}
 $('f').addEventListener('submit',function(ev){ev.preventDefault();if(busy)return;
   var dish=$('dish').value.trim(),isUrl=mode()==='url';
   var xhr=new XMLHttpRequest(),f=$('file').files[0];
-  clearErrs();setStatus('');
+  clearErrs();setStatus('');lastJob=null;
   if(isUrl&&!$('url').value.trim()){fieldErr('urlErr','Paste a YouTube link first.');$('url').focus();return}
   if(!isUrl&&!f){fieldErr('fileErr','Choose a video file first.');return}
   if(!isUrl&&cfg.max_upload_mb&&f.size>cfg.max_upload_mb*MB){fieldErr('fileErr','That file is over '+cfg.max_upload_mb+' MB.');return}

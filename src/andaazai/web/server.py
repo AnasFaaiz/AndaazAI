@@ -13,6 +13,7 @@ import json
 import logging
 import mimetypes
 import re
+import shutil
 import threading
 import uuid
 from collections.abc import Callable
@@ -22,6 +23,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from andaazai.config import Settings
+from andaazai.errors import JobInterruptedError, JobTimeoutError, classify
 from andaazai.ingest import (
     VideoSourceError,
     check_duration,
@@ -29,7 +31,7 @@ from andaazai.ingest import (
     resolve_video,
     validate_youtube_url,
 )
-from andaazai.pipeline import PipelineResult, run_pipeline
+from andaazai.pipeline import PipelineResult, load_resume_state, run_pipeline
 from andaazai.web.page import HOME_HTML, HOME_NAV, LOGIN_HTML
 from andaazai.web.security import (
     COOKIE_MAX_AGE,
@@ -48,8 +50,16 @@ LOOPBACK = {"127.0.0.1", "localhost", "[::1]", "::1"}
 CHUNK = 1 << 20
 
 
+JOB_ID_RE = re.compile(r"andaazai-[0-9a-f]{10}")
+IN_PROGRESS = {"queued", "downloading", "running"}
+
+
 class JobBusy(RuntimeError):
     """Another job is already running."""
+
+
+class RetryNotPossible(RuntimeError):
+    """The job cannot be rerun (unknown, not failed, or its video is gone)."""
 
 
 class AppState:
@@ -75,14 +85,65 @@ class AppState:
         self.allowed_hosts = LOOPBACK | settings.allowed_host_set | (extra_hosts or set())
         self.rate_limiter = RateLimiter(settings.rate_limit_jobs_per_hour)
         self.jobs: dict[str, dict] = {}
+        self.sources: dict[str, dict] = {}  # job_id -> {"kind", "value", "dish"}; never sent out
+        self.abandoned: set[str] = set()  # jobs the watchdog gave up on
         self.active: str | None = None
         self.lock = threading.Lock()
+        self._mark_interrupted_jobs()
 
-    def start_job(self, source: str | Path, dish: str) -> str:
+    # --- persistence: every job keeps a status.json so a restart does not forget it ---
+    def _status_path(self, job_id: str) -> Path:
+        return self.work_dir / job_id / "status.json"
+
+    def _write_status(self, job_id: str) -> None:
+        job = self.jobs.get(job_id)
+        if job is None:
+            return
+        payload = dict(job, source=self.sources.get(job_id))
+        path = self._status_path(job_id)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload), encoding="utf-8")
+            tmp.replace(path)
+        except OSError:
+            log.warning("Could not write %s", path, exc_info=True)
+
+    def _read_status(self, job_id: str) -> dict | None:
+        if not JOB_ID_RE.fullmatch(job_id):
+            return None
+        try:
+            data = json.loads(self._status_path(job_id).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _mark_interrupted_jobs(self) -> None:
+        """Jobs still 'running' on disk when we start belong to a process that died."""
+        for path in self.work_dir.glob("andaazai-*/status.json"):
+            data = self._read_status(path.parent.name)
+            if not data or data.get("status") not in IN_PROGRESS:
+                continue
+            data["status"] = "error"
+            data["error"] = classify(JobInterruptedError()).to_dict()
+            try:
+                path.write_text(json.dumps(data), encoding="utf-8")
+            except OSError:
+                log.warning("Could not mark %s as interrupted", path, exc_info=True)
+
+    # --- starting, running, retrying ---
+    def start_job(
+        self,
+        source: str | Path,
+        dish: str,
+        *,
+        job_id: str | None = None,
+        resume: bool = False,
+    ) -> str:
         with self.lock:
             if self.active is not None:
                 raise JobBusy("Another video is still being processed. Try again when it finishes.")
-            job_id = f"andaazai-{uuid.uuid4().hex[:10]}"
+            job_id = job_id or f"andaazai-{uuid.uuid4().hex[:10]}"
             self.jobs[job_id] = {
                 "job_id": job_id,
                 "status": "queued",
@@ -91,15 +152,75 @@ class AppState:
                 "fraction": None,
                 "error": None,
             }
+            kind, value = (
+                ("url", source)
+                if isinstance(source, str)
+                else (
+                    "file",
+                    Path(source).resolve().relative_to(self.work_dir.resolve()).as_posix(),
+                )
+                if Path(source).resolve().is_relative_to(self.work_dir.resolve())
+                else ("path", str(source))
+            )
+            self.sources[job_id] = {"kind": kind, "value": value, "dish": dish}
+            self.abandoned.discard(job_id)
             self.active = job_id
-        threading.Thread(target=self._run, args=(job_id, source, dish), daemon=True).start()
+            self._write_status(job_id)
+        timer = threading.Timer(
+            self.settings.job_timeout_minutes * 60, self._watchdog, args=(job_id,)
+        )
+        timer.daemon = True
+        timer.start()
+        threading.Thread(
+            target=self._run, args=(job_id, source, dish, resume, timer), daemon=True
+        ).start()
         return job_id
+
+    def retry_job(self, job_id: str) -> str:
+        """Run a failed job again in the same folder, reusing whatever stages already finished."""
+        saved = self._read_status(job_id)
+        src = (saved or {}).get("source")
+        if not saved or saved.get("status") != "error" or not isinstance(src, dict):
+            raise RetryNotPossible("That video cannot be retried. Please start it again.")
+        if src.get("kind") == "url":
+            source: str | Path = str(src.get("value"))
+        else:
+            path = (self.work_dir / str(src.get("value"))).resolve()
+            if not path.is_relative_to(self.work_dir.resolve()) or not path.is_file():
+                raise RetryNotPossible(
+                    "The uploaded video is no longer on the server. Please upload it again."
+                )
+            source = path
+        return self.start_job(source, str(src.get("dish") or ""), job_id=job_id, resume=True)
 
     def _set(self, job_id: str, **fields: object) -> None:
         with self.lock:
+            if job_id in self.abandoned and "status" in fields:
+                return  # the watchdog already ended this job; a late result must not undo that
             self.jobs[job_id].update(fields)
+            self._write_status(job_id)
 
-    def _run(self, job_id: str, source: str | Path, dish: str) -> None:
+    def _watchdog(self, job_id: str) -> None:
+        """Free the single job slot if a job runs too long (its thread cannot be killed)."""
+        with self.lock:
+            if self.active != job_id:
+                return
+            self.abandoned.add(job_id)
+            self.jobs[job_id].update(
+                status="error",
+                error=classify(JobTimeoutError(self.settings.job_timeout_minutes)).to_dict(),
+            )
+            self.active = None
+            self._write_status(job_id)
+
+    def _run(
+        self,
+        job_id: str,
+        source: str | Path,
+        dish: str,
+        resume: bool = False,
+        timer: threading.Timer | None = None,
+    ) -> None:
         try:
             if isinstance(source, str):
                 self._set(job_id, status="downloading")
@@ -107,6 +228,16 @@ class AppState:
             else:
                 video = source
             self._set(job_id, status="running")
+            saved = load_resume_state(self.work_dir / job_id) if resume else None
+            extra = (
+                {
+                    "transcript": saved.transcript,
+                    "flagged": saved.flagged,
+                    "inspections": saved.inspections,
+                }
+                if saved
+                else {}
+            )
             self.pipeline_fn(
                 video,
                 dish,
@@ -116,19 +247,29 @@ class AppState:
                 on_progress=lambda stage, fraction=None: self._set(
                     job_id, stage=stage, fraction=fraction
                 ),
+                **extra,
             )
             self._set(job_id, status="done")
-        except Exception as exc:
-            log.exception("Job %s failed", job_id)
-            self._set(job_id, status="error", error=str(exc) or type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 - last line of defense for a background thread
+            info = classify(exc)
+            self._set(job_id, status="error", error=info.to_dict())
         finally:
+            if timer is not None:
+                timer.cancel()
             with self.lock:
-                self.active = None
+                if self.active == job_id:
+                    self.active = None
 
     def job(self, job_id: str) -> dict | None:
         with self.lock:
             job = self.jobs.get(job_id)
-            return dict(job) if job else None
+            if job:
+                return dict(job)
+        saved = self._read_status(job_id)  # after a restart the table is empty
+        if not saved:
+            return None
+        saved.pop("source", None)
+        return saved
 
     def recipes(self, limit: int = 50) -> list[dict]:
         found = []
@@ -206,10 +347,49 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
         def _json(self, code: int, obj: object) -> None:
             self._send(code, json.dumps(obj).encode("utf-8"), "application/json")
 
-        def _fail(self, code: int, message: str, *, close: bool = False) -> None:
+        def _fail(
+            self,
+            code: int,
+            message: str,
+            *,
+            close: bool = False,
+            hint: str | None = None,
+            error_code: str | None = None,
+        ) -> None:
             if close:
                 self.close_connection = True  # an unread request body must not be reused
-            self._json(code, {"error": message})
+            body: dict[str, object] = {"error": message}
+            if hint:
+                body["hint"] = hint
+            if error_code:
+                body["code"] = error_code
+            self._json(code, body)
+
+        def _fail_source(self, exc: VideoSourceError) -> None:
+            """A refused video (too long, unreadable, bad link): our message, hint and code."""
+            log.info("Refused video: %s (%s) %s", exc.code, exc.message, exc.detail or "")
+            self._fail(400, exc.message, hint=exc.hint, error_code=exc.code)
+
+        def _crash(self, exc: BaseException) -> None:
+            """Anything unexpected becomes a clean 500 with a reference, never a dropped socket."""
+            info = classify(exc)
+            self.close_connection = True
+            try:
+                self._json(
+                    500,
+                    {"error": info.message, "hint": info.hint, "code": info.code, "ref": info.ref},
+                )
+            except OSError:
+                pass  # the client is gone; nothing more to tell it
+
+        def _disk_ok(self) -> bool:
+            need = state.settings.min_free_disk_mb
+            if need <= 0:
+                return True
+            try:
+                return shutil.disk_usage(state.work_dir).free >= need * 1024 * 1024
+            except OSError:
+                return True
 
         def _host_ok(self) -> bool:
             raw = (self.headers.get("Host") or "").strip().lower()
@@ -257,6 +437,14 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
 
         # --- GET ---
         def do_GET(self) -> None:
+            try:
+                self._do_get()
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the browser went away mid-response
+            except Exception as exc:  # noqa: BLE001 - turn any bug into a clean 500
+                self._crash(exc)
+
+        def _do_get(self) -> None:
             if not self._host_ok():
                 return self._fail(HTTPStatus.MISDIRECTED_REQUEST, "Unknown host.")
             parsed = urlparse(self.path)
@@ -342,6 +530,14 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
 
         # --- POST ---
         def do_POST(self) -> None:
+            try:
+                self._do_post()
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
+            except Exception as exc:  # noqa: BLE001 - turn any bug into a clean 500
+                self._crash(exc)
+
+        def _do_post(self) -> None:
             if not self._host_ok() or not self._origin_ok():
                 return self._fail(HTTPStatus.FORBIDDEN, "Request not allowed.", close=True)
             parsed = urlparse(self.path)
@@ -363,6 +559,16 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         "application/json",
                         extra={"Retry-After": str(wait)},
                     )
+            if parsed.path.startswith("/api/jobs/") and parsed.path.endswith("/retry"):
+                return self._post_retry(unquote(parsed.path[len("/api/jobs/") : -len("/retry")]))
+            if parsed.path in {"/api/process", "/api/process-url"} and not self._disk_ok():
+                return self._fail(
+                    507,
+                    "The server is almost out of disk space.",
+                    close=True,
+                    hint="Please tell the site owner.",
+                    error_code="disk_full",
+                )
             if parsed.path == "/api/process":
                 return self._post_upload(parse_qs(parsed.query))
             if parsed.path == "/api/process-url":
@@ -376,6 +582,23 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 self._fail(400, "Dish name is too long (100 characters at most).", close=True)
                 return None
             return dish
+
+        def _post_retry(self, job_id: str) -> None:
+            wait = state.rate_limiter.retry_after(self._client_ip())
+            if wait:
+                return self._fail(
+                    429,
+                    f"Too many videos from your address. Try again in {wait // 60 + 1} min.",
+                    close=True,
+                )
+            try:
+                new_id = state.retry_job(job_id)
+            except JobBusy as exc:
+                return self._fail(409, str(exc), close=True)
+            except RetryNotPossible as exc:
+                return self._fail(422, str(exc), close=True)
+            state.rate_limiter.record(self._client_ip())
+            self._json(202, {"job_id": new_id})
 
         def _start(self, source: str | Path, dish: str) -> None:
             try:
@@ -414,21 +637,38 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             dest_dir.mkdir(parents=True, exist_ok=True)
             dest = dest_dir / f"{uuid.uuid4().hex[:8]}_{name}"
             remaining = length
-            with dest.open("wb") as fh:
-                while remaining > 0:
-                    chunk = self.rfile.read(min(CHUNK, remaining))
-                    if not chunk:
-                        break
-                    fh.write(chunk)
-                    remaining -= len(chunk)
+            try:
+                with dest.open("wb") as fh:
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(CHUNK, remaining))
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                        remaining -= len(chunk)
+            except (OSError, TimeoutError) as exc:
+                dest.unlink(missing_ok=True)  # never leave half a video on disk
+                info = classify(exc)
+                return self._fail(
+                    507 if info.code == "disk_full" else 400,
+                    info.message if info.code == "disk_full" else "The upload was interrupted.",
+                    close=True,
+                    hint=info.hint if info.code == "disk_full" else "Please try uploading again.",
+                    error_code=info.code if info.code == "disk_full" else "upload_interrupted",
+                )
             if remaining > 0:
                 dest.unlink(missing_ok=True)
-                return self._fail(400, "Upload was cut short.", close=True)
+                return self._fail(
+                    400,
+                    "The upload was cut short.",
+                    close=True,
+                    hint="Please try uploading again.",
+                    error_code="upload_interrupted",
+                )
             try:
                 check_duration(dest, state.settings, state.duration_fn)
             except VideoSourceError as exc:
                 dest.unlink(missing_ok=True)  # never keep a video we refused to process
-                return self._fail(400, str(exc))
+                return self._fail_source(exc)
             self._start(dest, dish)
 
         def _post_url(self) -> None:
@@ -448,7 +688,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             try:
                 clean = validate_youtube_url(url)
             except VideoSourceError as exc:
-                return self._fail(400, str(exc))
+                return self._fail_source(exc)
             self._start(clean, checked)
 
     return Handler
