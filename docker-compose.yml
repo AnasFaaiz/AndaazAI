@@ -1,14 +1,28 @@
 services:
   andaazai:
+    image: ${ANDAAZAI_IMAGE:-ghcr.io/anasfaaiz/andaazai:latest}
     build: .
     container_name: andaazai
     ports:
-      - "${PORT:-8000}:8000"
+      - "127.0.0.1:${PORT:-8000}:8000"
     env_file:
       - .env
+    environment:
+      TRUST_PROXY: "true" # Caddy is always in front; port 8000 is bound to localhost only
     volumes:
       - andaazai_work:/app/.andaazai_work
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   caddy:
     image: caddy:2-alpine
@@ -23,6 +37,7 @@ services:
     depends_on:
       - andaazai
     restart: unless-stopped
+    logging: *logging
 
 volumes:
   andaazai_work:
