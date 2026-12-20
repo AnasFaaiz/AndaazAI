@@ -6,7 +6,7 @@ An **audio-first, vision-triggered batch multimodal ETL pipeline** that turns pr
 
 1. **Ingest** (`aws/s3.py`): Upload cooking video (`video.mp4`) + dish name to Amazon S3.
 2. **Transcribe** (`aws/transcribe.py`): Run batch Amazon Transcribe (`hi-IN` + `en-IN`) for word-level timestamps.
-3. **Ambiguity Detection** (`agents/stages.py::flag_moments`): an LLM call (AWS Strands + Bedrock) repairs noisy Hinglish cooking terms and flags 1–10 underspecified timestamps (*"thoda sa"*, *"andaaz se"*, *"rang badal jaye"*).
+3. **Ambiguity Detection** (`agents/stages.py::flag_moments`): an LLM call (AWS Strands + Bedrock) repairs noisy Hinglish cooking terms and flags up to `MAX_FLAGGED_MOMENTS` (default 10) underspecified timestamps (*"thoda sa"*, *"andaaz se"*, *"rang badal jaye"*).
 4. **Targeted Vision** (`agents/stages.py::inspect_moments`, `media/ffmpeg.py`, `aws/bedrock.py`): for every flagged moment, FFmpeg extracts 5 frames across `[t - 3s, t + 5s]` (clamped to the video length), stitches a labeled filmstrip, and sends it to Amazon Bedrock Vision using **utensil anchoring** and **honest uncertainty** (unparseable replies become `confidence="low"`).
 5. **Synthesis & Diff** (`agents/stages.py::synthesize_recipe`, `attach_checkpoints`): produces structured `recipe.json` with quantified ingredients, **Before → Ready** visual checkpoints (frame URIs attached by code), micro-clip timestamps, and **Dadi's Twists**.
 
@@ -33,6 +33,8 @@ andaazai process path/to/video.mp4 --dish "Gajar ka Halwa" --dry-run
 andaazai process path/to/video.mp4 --dish "Gajar ka Halwa"
 ```
 
+Check a result against the golden draft with `andaazai evaluate .andaazai_work/<job_id>` (a loose, offline score, not a gate), and compare filmstrip layouts with `andaazai compare-layouts`.
+
 Intermediate results (`flagged.json`, `inspections.json`, filmstrips) are saved under `.andaazai_work/<job_id>/`.
 
 ## Project Layout
@@ -57,3 +59,16 @@ src/andaazai/
     ├── tools.py           # inspect_moment / extract_checkpoint operations
     └── stages.py          # flag -> inspect -> synthesize
 ```
+
+## Assumptions & Limits
+
+- **Batch only.** Pre-recorded videos; no live streaming, no real-time speech recognition, no per-frame computer vision. Vision runs only on flagged moments (5 frames across `[t-3s, t+5s]`).
+- **Audio first.** The recipe is only as good as the transcript. Music-heavy or barely narrated videos trigger a *low speech* warning (shown on the page and in `recipe.json` under `warnings`); the pipeline then also samples evenly spaced frames, but the result may be incomplete.
+- **Length.** Videos over `MAX_VIDEO_MINUTES` (default 15) are refused for links, CLI files and uploads, before anything is billed. Uploads are also capped at `MAX_UPLOAD_MB` (default 1024).
+- **Moments.** At most `MAX_FLAGGED_MOMENTS` (default 10, hard ceiling 30) moments get a vision inspection; each is a billed model call. Raise it for longer videos.
+- **Cost.** Real runs bill Transcribe (per audio minute), the model, and S3. One web job runs at a time. `serve --dry-run` and `process --dry-run` make no AWS calls.
+- **Honest uncertainty.** Quantities are never invented: steam, occlusion or a bad angle gives `confidence="low"`.
+- **Models.** Bedrock is blocked on the hackathon account; set `MODEL_PROVIDER=gemini` and `GEMINI_API_KEY` in `.env` to use the Gemini fallback.
+- **YouTube.** Downloads use `yt-dlp`, which breaks when YouTube changes, and may be restricted by YouTube's terms. Keep a local file such as `samples/gajar_halwa.mp4` as a backup for live demos.
+- **Presigned frame links expire** (`PRESIGN_EXPIRY_SEC`, default 1 hour). `recipe.html` prefers the local frame copies in the job folder, so it keeps working offline.
+- **Web app** is local-only (binds to `127.0.0.1`), has no user accounts, and its prompts and filmstrip layout (single row, 240px) are untuned against real footage.
