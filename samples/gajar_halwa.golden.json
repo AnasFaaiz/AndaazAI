@@ -1,0 +1,19 @@
+{
+  "dish_name": "Gajar ka Halwa",
+  "status": "DRAFT. Built from the Transcribe transcript of samples/gajar_halwa.mp4 (only quantities the cook actually said). Review it against the video before treating it as ground truth.",
+  "step_count": { "min": 6, "max": 12 },
+  "ingredients": [
+    { "item": "Carrots", "aliases": ["carrot", "gajar", "गाजर"], "quantity_any": ["1 kg", "1kg", "1 kilo"] },
+    { "item": "Full cream milk", "aliases": ["milk", "doodh", "दूध"], "quantity_any": ["1 litre", "1 liter", "1l", "1000 ml"] },
+    { "item": "Ghee", "aliases": ["ghee", "घी"] },
+    { "item": "Khoya", "aliases": ["khoya", "mawa", "खोया"] },
+    { "item": "Sugar", "aliases": ["sugar", "chini", "चीनी"] },
+    { "item": "Cardamom powder", "aliases": ["cardamom", "elaichi", "इलाइची"] },
+    { "item": "Cashews", "aliases": ["cashew", "kaju", "काजू"] },
+    { "item": "Almonds", "aliases": ["almond", "badam", "बादाम"] },
+    { "item": "Pistachios", "aliases": ["pistachio", "pista", "पिस्ता"], "optional": true }
+  ],
+  "forbidden": [
+    { "item_contains": "water", "text_contains": "milk", "why": "water and milk mixed up (adjacent items in one filmstrip)" }
+  ]
+}

@@ -23,5 +23,6 @@ build/
 .pytest_cache/
 .ruff_cache/
 
-# Local sample clips for manual runs
-samples/
+# Local sample clips for manual runs (keep golden eval files tracked)
+samples/*
+!samples/*.golden.json
