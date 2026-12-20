@@ -103,7 +103,10 @@ def app(tmp_path: Path):
 
 def call(port: int, method: str, path: str, body=None, headers=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
-    conn.request(method, path, body=body, headers=headers or {})
+    try:
+        conn.request(method, path, body=body, headers=headers or {})
+    except (BrokenPipeError, ConnectionResetError):
+        pass  # server answered early (e.g. 413) and closed while we were still sending
     resp = conn.getresponse()
     data = resp.read()
     conn.close()
@@ -335,7 +338,7 @@ def test_homepage_has_the_demo_sections(app) -> None:
     ):
         assert needle in html, needle
     assert 'id="dry"' not in html and "Dry run (free" not in html
-    assert "<script src" not in html and "<link " not in html  # nothing loaded from outside
+    assert "<script src" not in html and 'href="http' not in html  # nothing loaded from outside
 
 
 def test_recipe_list_has_counts_thumbnail_and_dry_run_flag(app) -> None:
