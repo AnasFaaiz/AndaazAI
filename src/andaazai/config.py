@@ -18,9 +18,21 @@ class Settings(BaseSettings):
     aws_region: str = Field(default="ap-south-1")
     s3_bucket_name: str = Field(default="andaazai-media")
 
+    # How frame URLs appear in recipe.json: browser-viewable presigned HTTPS links, or s3:// URIs.
+    frame_url_mode: Literal["presigned", "s3"] = Field(default="presigned")
+    presign_expiry_sec: int = Field(default=3600, ge=60, le=604800)
+
+    # Model Provider ("bedrock" default; "gemini" fallback when Bedrock is unavailable)
+    model_provider: Literal["bedrock", "gemini"] = Field(default="bedrock")
+
     # Amazon Bedrock
     bedrock_text_model_id: str = Field(default="apac.amazon.nova-pro-v1:0")
     bedrock_vision_model_id: str = Field(default="apac.amazon.nova-pro-v1:0")
+
+    # Google Gemini API (used only when MODEL_PROVIDER=gemini)
+    gemini_api_key: str | None = Field(default=None)
+    gemini_text_model: str = Field(default="gemini-3.5-flash-lite")
+    gemini_vision_model: str = Field(default="gemini-3.5-flash-lite")
 
     # Amazon Transcribe
     transcribe_language_options: str = Field(default="hi-IN,en-IN")
@@ -29,6 +41,17 @@ class Settings(BaseSettings):
     ffmpeg_bin: str = Field(default="ffmpeg")
     ffprobe_bin: str = Field(default="ffprobe")
     local_work_dir: Path = Field(default=Path(".andaazai_work"))
+
+    # Video intake limits (YouTube downloads and web uploads). They cap billed processing.
+    max_video_minutes: int = Field(default=15, ge=1)
+    max_upload_mb: int = Field(default=1024, ge=1)
+
+    # Flagging: how many ambiguous moments get a vision inspection (each one is a billed model call)
+    max_flagged_moments: int = Field(default=10, ge=1, le=30)
+
+    # Low-speech detection: sparse narration triggers a warning and sampled frames
+    low_speech_min_words: int = Field(default=20, ge=0)
+    low_speech_min_wpm: float = Field(default=20.0, ge=0)
 
     # Targeted Vision Window ([t - 3s, t + 5s], 5 frames)
     filmstrip_lead_sec: float = Field(default=3.0)

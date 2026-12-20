@@ -1,7 +1,7 @@
 """Tests for Transcribe output parsing and job setup. No AWS calls are made.
 
-NOTE: tests/fixtures/transcribe_sample.json is hand-written from the documented Transcribe
-output shape. Replace it with a real output after the first real run to confirm the shape.
+tests/fixtures/transcribe_sample.json is real Amazon Transcribe (hi-IN + en-IN) output from
+an 84s Hindi/Hinglish Gajar ka Halwa clip.
 """
 
 import copy
@@ -23,19 +23,22 @@ def payload() -> dict:
 
 def test_parse_words_and_segments(payload: dict) -> None:
     t = parse_transcript(payload)
-    assert [w.text for w in t.words][:3] == ["थोड़ा", "सा", "घी"]
-    assert t.words[0].start_sec == 0.5 and t.words[0].confidence == pytest.approx(0.98)
-    assert len(t.words) == 8  # punctuation items are not words
-    assert [(s.start_sec, s.end_sec) for s in t.segments] == [(0.5, 1.9), (4.0, 5.0)]
-    assert t.segments[1].text == "अब गाजर डाल दो."
+    assert [w.text for w in t.words][:3] == ["आज", "हम", "बनाएंगे"]
+    assert t.words[0].start_sec == pytest.approx(0.43)
+    assert t.words[0].confidence == pytest.approx(0.997)
+    assert len(t.words) == 264  # punctuation items are not words
+    assert len(t.segments) == 4
+    assert t.segments[0].start_sec == pytest.approx(0.31)
+    assert "गाजर का हलवा" in t.segments[0].text
 
 
 def test_segments_fall_back_to_items_when_audio_segments_missing(payload: dict) -> None:
     no_segments = copy.deepcopy(payload)
     del no_segments["results"]["audio_segments"]
     t = parse_transcript(no_segments)
-    assert [s.text for s in t.segments] == ["थोड़ा सा घी डालो.", "अब गाजर डाल दो."]
-    assert t.segments[0].start_sec == 0.5 and t.segments[0].end_sec == 1.9
+    assert len(t.segments) >= 4
+    assert t.segments[0].start_sec == pytest.approx(0.43)
+    assert "गाजर का हलवा" in t.segments[0].text
 
 
 def test_parse_handles_empty_results() -> None:
@@ -87,7 +90,7 @@ def test_job_setup_unique_names_and_output_location(payload: dict) -> None:
     assert started["IdentifyMultipleLanguages"] is True
     assert started["LanguageOptions"] == ["hi-IN", "en-IN"]
     assert s3.read_keys == ["jobs/job-1/transcript.json"]
-    assert len(result.segments) == 2
+    assert len(result.segments) == 4
 
     tr2, client2, _ = make_transcriber(["COMPLETED"], body)
     tr2.transcribe_video("job-1", "s3://test-bucket/video.mp4", poll_interval_sec=0)
