@@ -26,3 +26,6 @@ build/
 # Local sample clips for manual runs (keep golden eval files tracked)
 samples/*
 !samples/*.golden.json
+
+# YouTube cookie exports (session credentials)
+*cookies*.txt

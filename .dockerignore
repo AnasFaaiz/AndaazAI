@@ -11,3 +11,4 @@ samples/*.mp4
 samples/*.mov
 samples/*.mkv
 tests/
+*cookies*.txt

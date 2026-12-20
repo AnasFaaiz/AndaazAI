@@ -1,5 +1,7 @@
 FROM python:3.12-slim
 
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
@@ -12,7 +14,7 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
 
-RUN pip install --no-cache-dir . \
+RUN pip install --no-cache-dir . yt-dlp-ejs \
     && useradd --create-home --shell /bin/bash andaazai \
     && mkdir -p /app/.andaazai_work \
     && chown -R andaazai:andaazai /app

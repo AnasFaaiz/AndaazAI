@@ -1,0 +1,3 @@
+andaazai.duckdns.org {
+    reverse_proxy andaazai:8000
+}
