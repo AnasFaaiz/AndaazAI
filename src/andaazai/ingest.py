@@ -45,16 +45,21 @@ def download_youtube(url: str, dest_dir: Path, settings: Settings) -> Path:
 
     dest_dir.mkdir(parents=True, exist_ok=True)
     opts = {
+        # Prefer <=720p mp4, but never fail just because YouTube hides those formats
+        # (restricted clients, missing JS runtime): fall back to whatever is best.
         "format": (
             "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]"
-            "/bv*[height<=720]+ba/b[height<=720]"
+            "/bv*[height<=720]+ba/b[height<=720]/bv*+ba/b"
         ),
+        "format_sort": ["res:720"],
         "merge_output_format": "mp4",
         "outtmpl": str(dest_dir / "%(id)s.%(ext)s"),
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
     }
+    if settings.yt_dlp_cookies_file and settings.yt_dlp_cookies_file.is_file():
+        opts["cookiefile"] = str(settings.yt_dlp_cookies_file)
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -71,6 +76,12 @@ def download_youtube(url: str, dest_dir: Path, settings: Settings) -> Path:
             if not target.exists():
                 ydl.process_ie_result(info, download=True)
     except yt_dlp.utils.DownloadError as exc:
+        msg = str(exc)
+        if "confirm you’re not a bot" in msg or "confirm you're not a bot" in msg:
+            raise VideoSourceError(
+                "YouTube blocked this download from the server. "
+                "Please upload the video file directly, or configure YT_DLP_COOKIES_FILE."
+            ) from exc
         raise VideoSourceError(f"Could not download the video: {exc}") from exc
     if not target.exists():
         raise VideoSourceError("Download finished but no mp4 file was produced.")

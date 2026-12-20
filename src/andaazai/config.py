@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     # Video intake limits (YouTube downloads and web uploads). They cap billed processing.
     max_video_minutes: int = Field(default=15, ge=1)
     max_upload_mb: int = Field(default=1024, ge=1)
+    yt_dlp_cookies_file: Path | None = Field(default=None)
 
     # Flagging: how many ambiguous moments get a vision inspection (each one is a billed model call)
     max_flagged_moments: int = Field(default=10, ge=1, le=30)
