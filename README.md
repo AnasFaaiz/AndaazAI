@@ -90,3 +90,8 @@ src/andaazai/
    docker compose up -d --build
    ```
    Open `http://<your-ec2-public-ip>:8000/`. Generated recipes and frames persist in the `andaazai_work` Docker volume.
+
+## Deploying
+Push to `main` runs CI, publishes the image to GHCR and redeploys the EC2 box over SSM.
+One-time AWS/GitHub setup, rollback and the optional `ACCESS_TOKEN` login are in
+[`docs/deploy.md`](docs/deploy.md).

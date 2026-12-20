@@ -30,6 +30,9 @@ andaazai serve [--port 8000] [--dry-run]                               # web app
 - A real run needs AWS credentials (`export AWS_PROFILE=...`; boto3 does not read the profile from `.env`) and costs money. It prints the AWS account and asks for confirmation first; `--yes` skips the prompt.
 - `--dry-run` makes no AWS calls: canned, `[dry-run]`-tagged transcript, vision and LLM output; ffmpeg runs for real.
 
+## CI/CD
+`.github/workflows/ci.yml` (ruff, pytest on 3.11/3.12, docker build) and `release.yml` (GHCR image, SSM deploy to EC2, `/api/health` smoke test). Setup and rollback: `docs/deploy.md`. `web/security.py` holds the optional `ACCESS_TOKEN` gate and per-IP rate limit (`RATE_LIMIT_JOBS_PER_HOUR`); `/api/health` is always open.
+
 ## Repo map (`src/andaazai/`)
 - `config.py` — `Settings` (pydantic-settings, reads `.env`). The only place env vars are read.
 - `schemas.py` — Pydantic models. `Recipe` is the output contract and must stay in sync with `CONTEXT.md`.
