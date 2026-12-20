@@ -55,3 +55,10 @@ def test_clip_timestamp_rejects_end_before_start() -> None:
 def test_clip_timestamp_allows_equal_and_ordered_bounds() -> None:
     assert ClipTimestamp(start_sec=5, end_sec=5).end_sec == 5
     assert ClipTimestamp(start_sec=5, end_sec=9).start_sec == 5
+
+
+def test_warnings_default_empty_and_round_trip() -> None:
+    recipe = Recipe.model_validate({"dish_name": "Halwa"})
+    assert recipe.warnings == []
+    again = Recipe.model_validate(Recipe(dish_name="Halwa", warnings=["Low speech"]).model_dump())
+    assert again.warnings == ["Low speech"]

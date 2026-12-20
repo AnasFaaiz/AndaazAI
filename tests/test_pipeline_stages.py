@@ -1,5 +1,6 @@
 """Tests for the flag -> inspect -> synthesize stages, using fakes (no AWS, no ffmpeg)."""
 
+import itertools
 import json
 from pathlib import Path
 
@@ -8,10 +9,14 @@ from pydantic import ValidationError
 
 from andaazai.agents.model_client import ModelOutputError
 from andaazai.agents.stages import (
+    LOW_SPEECH_WARNING,
+    SAMPLED_QUOTE,
     attach_checkpoints,
     flag_moments,
     inspect_moments,
+    is_low_speech,
     run_recipe_stages,
+    top_up_with_samples,
 )
 from andaazai.media.ffmpeg import MediaProcessingError
 from andaazai.schemas import (
@@ -29,6 +34,11 @@ from andaazai.schemas import (
 
 VIDEO = Path("video.mp4")
 TRANSCRIPT = [TranscriptSegment(start_sec=0, end_sec=4, text="thoda sa ghee daalo")]
+# ~30 words over a 60s video: enough narration, so no low-speech handling kicks in
+NORMAL_TRANSCRIPT = [
+    TranscriptSegment(start_sec=0, end_sec=30, text=" ".join(["daalo"] * 15)),
+    TranscriptSegment(start_sec=30, end_sec=60, text=" ".join(["pakao"] * 15)),
+]
 
 
 def moment(t: float, quote: str = "thoda sa ghee") -> AmbiguousMoment:
@@ -58,6 +68,9 @@ class FakeS3:
 
     def upload_file(self, local_path, s3_key, content_type=None):
         self.keys.append(s3_key)
+        return f"s3://fake-bucket/{s3_key}"
+
+    def url_for(self, s3_key):
         return f"s3://fake-bucket/{s3_key}"
 
 
@@ -162,9 +175,10 @@ def test_flag_moments_gives_up_after_two_failures() -> None:
         flag_moments(TRANSCRIPT, "Halwa", model, 60)
 
 
-def test_flagged_moments_schema_rejects_more_than_ten() -> None:
+def test_flagged_moments_schema_has_a_hard_ceiling_of_thirty() -> None:
+    FlaggedMoments(moments=[moment(float(i)) for i in range(30)])
     with pytest.raises(ValidationError):
-        FlaggedMoments(moments=[moment(float(i)) for i in range(11)])
+        FlaggedMoments(moments=[moment(float(i)) for i in range(31)])
 
 
 # --- stage 2 ---
@@ -246,16 +260,84 @@ def test_run_recipe_stages_end_to_end(tmp_path: Path) -> None:
         job_id="j1",
         local_video_path=VIDEO,
         work_dir=tmp_path,
-        transcript=TRANSCRIPT,
+        transcript=NORMAL_TRANSCRIPT,
         model=model,
         s3=FakeS3(),
         media=FakeMedia(),
         vision=FakeVision(),
     )
     assert Recipe.model_validate(recipe.model_dump()).dish_name == "Gajar ka Halwa"
+    assert recipe.warnings == []
     assert recipe.steps[0].visual_checkpoint.before_frame_url.startswith("s3://fake-bucket/")
     assert len(json.loads((tmp_path / "flagged.json").read_text())) == 2
     assert len(json.loads((tmp_path / "inspections.json").read_text())) == 2
     # the synthesis prompt includes the visual evidence from stage 2
     synthesis_prompt = next(p for cls, p in model.calls if cls is RecipeDraft)
     assert "1 small spoon" in synthesis_prompt
+
+
+# --- configurable cap, low speech ---
+
+
+def test_flag_moments_keeps_at_most_max_moments_and_tells_the_model() -> None:
+    model = FakeModel(
+        {FlaggedMoments: [FlaggedMoments(moments=[moment(float(i * 5)) for i in range(8)])]}
+    )
+    moments = flag_moments(TRANSCRIPT, "Halwa", model, 60.0, max_moments=3)
+    assert [m.timestamp_sec for m in moments] == [0.0, 5.0, 10.0]
+    assert "Flag the 3-3 moments" in model.calls[0][1]
+
+
+def test_is_low_speech_rules() -> None:
+    few = [TranscriptSegment(start_sec=0, end_sec=4, text="hello there")]
+    assert is_low_speech(few, 74.0, min_words=20, min_wpm=20.0)
+    clip = [TranscriptSegment(start_sec=0, end_sec=8, text="ek katori doodh daalo aur chalao ab")]
+    assert not is_low_speech(clip, 8.0, min_words=20, min_wpm=20.0)  # short clips: judged by pace
+    assert is_low_speech([], 60.0, min_words=20, min_wpm=20.0)
+    assert not is_low_speech(NORMAL_TRANSCRIPT, 60.0, min_words=20, min_wpm=20.0)
+
+
+def test_top_up_adds_evenly_spaced_sampled_frames_and_keeps_real_moments() -> None:
+    topped = top_up_with_samples([moment(10.0)], 100.0, target=5)
+    assert len(topped) == 5 and topped == sorted(topped, key=lambda m: m.timestamp_sec)
+    assert any(m.spoken_quote == "thoda sa ghee" for m in topped)
+    assert sum(m.spoken_quote == SAMPLED_QUOTE for m in topped) == 4
+    gaps = [b.timestamp_sec - a.timestamp_sec for a, b in itertools.pairwise(topped)]
+    assert min(gaps) >= 3.0
+    assert top_up_with_samples([moment(1.0)] * 5, 100.0, target=5) == [moment(1.0)] * 5
+
+
+def run_stages(transcript, model, tmp_path, **kw):
+    return run_recipe_stages(
+        dish_name="Halwa",
+        job_id="j1",
+        local_video_path=VIDEO,
+        work_dir=tmp_path,
+        transcript=transcript,
+        model=model,
+        s3=FakeS3(),
+        media=FakeMedia(),
+        vision=FakeVision(),
+        **kw,
+    )
+
+
+def test_sparse_narration_warns_samples_frames_and_tells_synthesis(tmp_path: Path) -> None:
+    model = FakeModel(
+        {FlaggedMoments: [FlaggedMoments(moments=[moment(5)])], RecipeDraft: [make_draft()]}
+    )
+    recipe = run_stages(TRANSCRIPT, model, tmp_path)
+    assert recipe.warnings == [LOW_SPEECH_WARNING]
+    assert len(json.loads((tmp_path / "flagged.json").read_text())) == 5
+    synthesis_prompt = next(p for cls, p in model.calls if cls is RecipeDraft)
+    assert "narration was very sparse" in synthesis_prompt
+
+
+def test_silent_video_skips_the_flagging_call_and_still_makes_a_recipe(tmp_path: Path) -> None:
+    model = FakeModel(
+        {RecipeDraft: [make_draft()]}
+    )  # no FlaggedMoments scripted: must not be called
+    recipe = run_stages([], model, tmp_path)
+    assert recipe.warnings == [LOW_SPEECH_WARNING]
+    assert all(cls is not FlaggedMoments for cls, _ in model.calls)
+    assert len(json.loads((tmp_path / "flagged.json").read_text())) == 5
