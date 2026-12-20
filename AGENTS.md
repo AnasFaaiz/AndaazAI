@@ -33,6 +33,9 @@ andaazai serve [--port 8000] [--dry-run]                               # web app
 ## CI/CD
 `.github/workflows/ci.yml` (ruff, pytest on 3.11/3.12, docker build) and `release.yml` (GHCR image, SSM deploy to EC2, `/api/health` smoke test). Setup and rollback: `docs/deploy.md`. `web/security.py` holds the optional `ACCESS_TOKEN` gate and per-IP rate limit (`RATE_LIMIT_JOBS_PER_HOUR`); `/api/health` is always open.
 
+## Errors
+`errors.py` is the one error model: `AndaazError` (safe `message`, `hint`, `code`, `retryable`, raw text only in `detail`) and `classify(exc)` -> `ErrorInfo` with a log `ref`. Never put `str(exc)` of a library error in anything a visitor sees. Web jobs write `status.json` (survives restarts, retry resumes saved stages), a watchdog frees the job slot after `JOB_TIMEOUT_MINUTES`, handler bugs become a clean 500 with a ref.
+
 ## Repo map (`src/andaazai/`)
 - `config.py` — `Settings` (pydantic-settings, reads `.env`). The only place env vars are read.
 - `schemas.py` — Pydantic models. `Recipe` is the output contract and must stay in sync with `CONTEXT.md`.

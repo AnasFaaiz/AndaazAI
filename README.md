@@ -95,3 +95,22 @@ src/andaazai/
 Push to `main` runs CI, publishes the image to GHCR and redeploys the EC2 box over SSM.
 One-time AWS/GitHub setup, rollback and the optional `ACCESS_TOKEN` login are in
 [`docs/deploy.md`](docs/deploy.md).
+
+## Troubleshooting
+Every failure shows a plain message, what to do, and a short `ref` you can find in the server log
+(`docker compose logs andaazai`). Failed jobs keep their finished steps, so **Try again** (or
+`andaazai process ... --resume .andaazai_work/<job_id>`) does not pay for them twice.
+
+- `youtube_blocked`, `youtube_no_format`, `youtube_age_restricted`: YouTube refused the server's
+  download. Upload the file, or refresh the cookies file (`docs/deploy.md`).
+- `youtube_private`, `youtube_unavailable`, `live_stream`: use a public, finished video.
+- `video_too_long`: shorter video, or raise `MAX_VIDEO_MINUTES`.
+- `unreadable_video`, `ffmpeg_failed`: the file is damaged or an odd format; re-export as MP4.
+- `no_speech`: Transcribe could not hear the cook; check the audio track.
+- `model_quota`, `model_unavailable`, `model_output`, `network_error`, `aws_throttled`: temporary;
+  try again.
+- `model_config`, `server_config`, `aws_credentials`, `aws_access_denied`, `aws_config`: server
+  setup (API key, IAM role, bucket). The visitor sees "tell the site owner"; the log has the detail.
+- `job_timeout`, `job_interrupted`: the job ran past `JOB_TIMEOUT_MINUTES` or the server restarted;
+  try again.
+- `disk_full`: free space on the server (`MIN_FREE_DISK_MB` refuses new jobs early).
