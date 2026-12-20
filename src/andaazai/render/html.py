@@ -299,6 +299,17 @@ def _drawer(vm: ViewModel, has_video: bool, base_dir: Path, embed: bool) -> str:
     )
 
 
+FAVICON = (
+    '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,'
+    "%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E"
+    "%3Crect width='64' height='64' rx='14' fill='%23c2570c'/%3E"
+    "%3Cpath d='M16 32h32a16 16 0 0 1-32 0Z' fill='%23fff'/%3E"
+    "%3Cpath d='M12 32h40' stroke='%23fff' stroke-width='4' stroke-linecap='round'/%3E"
+    "%3Cpath d='M25 24c0-4 3-5 3-9M33 24c0-4 3-5 3-9M41 24c0-4 3-5 3-9' "
+    "fill='none' stroke='%23fde6c4' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E\">"
+)
+
+
 def render_html(vm: ViewModel, *, base_dir: Path, embed: bool = False) -> str:
     """Render the full page. `base_dir` is the folder the HTML will be saved in (for relpaths)."""
     has_video = vm.video is not None
@@ -321,7 +332,7 @@ def render_html(vm: ViewModel, *, base_dir: Path, embed: bool = False) -> str:
     return (
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{e(vm.recipe.dish_name)} \u2013 AndaazAI</title><style>{CSS}</style></head><body>"
+        f"<title>{e(vm.recipe.dish_name)} \u2013 AndaazAI</title>{FAVICON}<style>{CSS}</style></head><body>"
         f'<div class="wrap"><div class="{layout_cls}">{video_html}{main}</div></div>'
         f'<div id="lightbox" role="dialog" aria-label="Zoomed image"><img alt=""></div>'
         f"<script>{JS}</script></body></html>"
