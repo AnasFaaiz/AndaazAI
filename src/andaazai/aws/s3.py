@@ -17,7 +17,13 @@ class S3Storage:
         self.client = boto3.client(
             "s3",
             region_name=settings.aws_region,
-            config=Config(signature_version="s3v4"),
+            config=Config(
+                signature_version="s3v4",
+                # boto3 backs off and retries throttling and connection errors by itself.
+                retries={"max_attempts": 5, "mode": "standard"},
+                connect_timeout=10,
+                read_timeout=60,
+            ),
         )
 
     def upload_file(self, local_path: Path, s3_key: str, content_type: str | None = None) -> str:

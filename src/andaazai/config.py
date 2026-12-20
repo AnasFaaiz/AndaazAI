@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     # Same cue flagged twice within this many seconds becomes one moment (different cues never merge)
     moment_merge_gap_sec: float = Field(default=2.0, ge=0.5)
 
+    # Failure handling: give up on a stuck Transcribe job / whole web job, refuse jobs on a full disk.
+    transcribe_timeout_sec: int = Field(default=1800, ge=30)
+    job_timeout_minutes: int = Field(default=60, ge=1)
+    min_free_disk_mb: int = Field(default=500, ge=0)
+
     # Low-speech detection: sparse narration triggers a warning and sampled frames
     low_speech_min_words: int = Field(default=20, ge=0)
     low_speech_min_wpm: float = Field(default=20.0, ge=0)

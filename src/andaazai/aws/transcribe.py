@@ -9,6 +9,7 @@ import boto3
 
 from andaazai.aws.s3 import S3Storage
 from andaazai.config import Settings
+from andaazai.errors import TranscribeError
 from andaazai.schemas import Transcript, TranscriptSegment, TranscriptWord
 
 # Fallback segmentation (used only when Transcribe returns no audio_segments).
@@ -125,6 +126,7 @@ class BatchTranscriber:
 
         self.client.start_transcription_job(**job_kwargs)
 
+        deadline = time.monotonic() + self.settings.transcribe_timeout_sec
         while True:
             job = self.client.get_transcription_job(TranscriptionJobName=job_name)[
                 "TranscriptionJob"
@@ -134,7 +136,13 @@ class BatchTranscriber:
                 return parse_transcript(json.loads(self.s3.read_text(output_key)))
             if status == "FAILED":
                 reason = job.get("FailureReason", "Unknown error")
-                raise RuntimeError(f"Transcribe job '{job_name}' failed: {reason}")
+                raise TranscribeError(f"Transcribe job '{job_name}' failed: {reason}")
+            if time.monotonic() > deadline:
+                raise TranscribeError(
+                    f"Transcribe job '{job_name}' still {status} after "
+                    f"{self.settings.transcribe_timeout_sec}s",
+                    timed_out=True,
+                )
             time.sleep(poll_interval_sec)
 
 

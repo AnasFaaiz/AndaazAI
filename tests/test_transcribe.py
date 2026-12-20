@@ -12,6 +12,7 @@ import pytest
 
 from andaazai.aws.transcribe import BatchTranscriber, parse_transcript
 from andaazai.config import Settings
+from andaazai.errors import TranscribeError
 
 FIXTURE = Path(__file__).parent / "fixtures" / "transcribe_sample.json"
 
@@ -108,5 +109,15 @@ def test_single_language_uses_language_code(payload: dict) -> None:
 
 def test_failed_job_raises_with_reason() -> None:
     tr, _, _ = make_transcriber(["FAILED"])
-    with pytest.raises(RuntimeError, match="bad audio"):
+    with pytest.raises(TranscribeError) as caught:
         tr.transcribe_video("job-3", "s3://test-bucket/v.mp4", poll_interval_sec=0)
+    assert "bad audio" in caught.value.detail  # raw reason is kept for the log only
+    assert "bad audio" not in caught.value.message
+
+
+def test_stuck_job_times_out_with_a_retryable_error() -> None:
+    tr, _, _ = make_transcriber(["IN_PROGRESS"] * 50, transcribe_timeout_sec=30)
+    tr.settings.transcribe_timeout_sec = 0  # already past the deadline on the first poll
+    with pytest.raises(TranscribeError) as caught:
+        tr.transcribe_video("job-4", "s3://test-bucket/v.mp4", poll_interval_sec=0)
+    assert caught.value.code == "transcribe_timeout" and caught.value.retryable

@@ -8,6 +8,7 @@ from pathlib import Path
 from andaazai.aws.identity import AwsCredentialsError, AwsIdentity, get_identity
 from andaazai.aws.transcribe import load_transcript_file
 from andaazai.config import Settings, get_settings
+from andaazai.errors import classify
 from andaazai.ingest import VideoSourceError, resolve_video
 from andaazai.pipeline import ResumeState, load_resume_state, run_pipeline
 from andaazai.render import render_job
@@ -150,6 +151,19 @@ def confirm_aws_target(
     return identity
 
 
+def cli_error_text(exc: BaseException, job_id: str | None) -> str:
+    """Plain message + hint for the terminal; the owner's detail goes below it."""
+    info = classify(exc)
+    lines = [f"Error: {info.message}", f"What to do: {info.hint}"]
+    detail = getattr(exc, "detail", None)
+    if detail:
+        lines.append(f"Detail: {detail}")
+    if job_id and info.retryable:
+        lines.append(f"Finished steps are saved: rerun with --resume .andaazai_work/{job_id}")
+    lines.append(f"(ref {info.ref}; the full traceback is in the log above)")
+    return "\n".join(lines)
+
+
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
@@ -188,16 +202,19 @@ def main() -> None:
                 raise SystemExit(f"Could not read the transcript: {exc}") from exc
         if not args.dry_run:
             confirm_aws_target(settings, assume_yes=args.yes, uses_transcribe=transcript is None)
-        result = run_pipeline(
-            video_path=video,
-            dish_name=args.dish,
-            settings=settings,
-            dry_run=args.dry_run,
-            job_id=job_id,
-            transcript=transcript,
-            flagged=state.flagged,
-            inspections=state.inspections,
-        )
+        try:
+            result = run_pipeline(
+                video_path=video,
+                dish_name=args.dish,
+                settings=settings,
+                dry_run=args.dry_run,
+                job_id=job_id,
+                transcript=transcript,
+                flagged=state.flagged,
+                inspections=state.inspections,
+            )
+        except Exception as exc:
+            raise SystemExit(cli_error_text(exc, job_id)) from exc
         print(f"Job ID: {result.job_id}")
         print(f"Local recipe: {result.local_recipe_path}")
         print(f"Recipe URI: {result.recipe_s3_uri}")

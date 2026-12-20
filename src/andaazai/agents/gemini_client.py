@@ -6,6 +6,7 @@ account). Uses stdlib `urllib.request` so no extra dependencies are required.
 
 import base64
 import json
+import random
 import time
 import urllib.error
 import urllib.request
@@ -18,6 +19,7 @@ from pydantic import BaseModel, ValidationError
 from andaazai.agents.model_client import ModelOutputError
 from andaazai.aws.bedrock import RETRY_SUFFIX, low_confidence_result, parse_vision_reply
 from andaazai.config import Settings
+from andaazai.errors import ConfigError, ModelApiError
 from andaazai.json_reply import coerce_to_model
 from andaazai.schemas import MomentInspectionResult
 
@@ -26,6 +28,17 @@ T = TypeVar("T", bound=BaseModel)
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 RETRYABLE_STATUS_CODES = {429, 503}
 RETRY_BACKOFF_SECS = (5.0, 10.0, 20.0)
+MAX_RETRY_AFTER_SEC = 60.0
+# urllib wraps most socket problems in URLError; timeouts and resets can also arrive bare.
+TRANSIENT_NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError)
+
+
+def _backoff_delay(attempt: int, retry_after: str | None) -> float:
+    """Wait for the server's Retry-After when it sends one (capped), else back off with jitter."""
+    if retry_after and retry_after.strip().isdigit():
+        return min(float(retry_after.strip()), MAX_RETRY_AFTER_SEC)
+    base = RETRY_BACKOFF_SECS[min(attempt, len(RETRY_BACKOFF_SECS) - 1)]
+    return base * random.uniform(0.75, 1.25)
 
 
 def _post_json(url: str, payload: dict, timeout_sec: float = 90.0) -> dict:
@@ -67,7 +80,8 @@ def _generate_content(
     }
 
     last_exc: Exception | None = None
-    for attempt in range(len(RETRY_BACKOFF_SECS) + 1):
+    attempts = len(RETRY_BACKOFF_SECS) + 1
+    for attempt in range(attempts):
         try:
             data = post_fn(url, payload)
             candidates = data.get("candidates") or []
@@ -80,18 +94,26 @@ def _generate_content(
             return text
         except urllib.error.HTTPError as exc:
             last_exc = exc
-            if exc.code in RETRYABLE_STATUS_CODES and attempt < len(RETRY_BACKOFF_SECS):
-                sleep_fn(RETRY_BACKOFF_SECS[attempt])
+            if exc.code in RETRYABLE_STATUS_CODES and attempt < attempts - 1:
+                sleep_fn(
+                    _backoff_delay(attempt, exc.headers.get("Retry-After") if exc.headers else None)
+                )
                 continue
             detail = exc.read().decode("utf-8", errors="replace")[:300]
-            raise RuntimeError(f"Gemini API HTTP {exc.code}: {detail}") from exc
+            raise ModelApiError(exc.code, detail=f"HTTP {exc.code}: {detail}") from exc
+        except TRANSIENT_NETWORK_ERRORS as exc:  # reset, DNS blip, timeout
+            last_exc = exc
+            if attempt < attempts - 1:
+                sleep_fn(_backoff_delay(attempt, None))
+                continue
+            raise
 
-    raise RuntimeError(f"Gemini API failed after retries: {last_exc}") from last_exc
+    raise ModelApiError(503, detail=f"failed after retries: {last_exc}") from last_exc
 
 
 def _require_api_key(settings: Settings) -> str:
     if not settings.gemini_api_key:
-        raise ValueError("GEMINI_API_KEY must be set in .env when MODEL_PROVIDER=gemini")
+        raise ConfigError("GEMINI_API_KEY must be set in .env when MODEL_PROVIDER=gemini")
     return settings.gemini_api_key
 
 

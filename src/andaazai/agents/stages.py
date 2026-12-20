@@ -17,6 +17,7 @@ from andaazai.agents.prompts import FLAGGING_SYSTEM_PROMPT, SYNTHESIS_SYSTEM_PRO
 from andaazai.agents.tools import extract_checkpoint, inspect_moment
 from andaazai.aws.bedrock import BedrockVisionClient
 from andaazai.aws.s3 import S3Storage
+from andaazai.errors import InspectionError
 from andaazai.media.ffmpeg import END_MARGIN_SEC, MediaProcessingError, MediaProcessor
 from andaazai.schemas import (
     AmbiguousMoment,
@@ -252,8 +253,8 @@ def inspect_moments(
                 s3=s3,
                 vision=vision,
             )
-        except Exception as exc:  # noqa: BLE001 - isolate per-moment failures
-            log.warning("Inspection at %.1fs failed: %s", moment.timestamp_sec, exc)
+        except Exception as exc:
+            log.warning("Inspection at %.1fs failed: %s", moment.timestamp_sec, exc, exc_info=True)
             return _failed_inspection(moment, exc), exc
         return result, None
 
@@ -277,10 +278,15 @@ def inspect_moments(
 
     errors = [exc for _, exc in outcomes if exc is not None]
     if moments and len(errors) == len(moments):
-        raise RuntimeError(
-            f"All {len(moments)} moment inspections failed; first error: {errors[0]}"
-        ) from errors[0]
+        raise InspectionError(len(moments), str(errors[0])) from errors[0]
     return [result for result, _ in outcomes]
+
+
+def uninspected_warning(failed: int, total: int) -> str:
+    return (
+        f"{failed} of {total} key moments could not be inspected, so those amounts come from "
+        "the narration alone. Double-check them."
+    )
 
 
 # --- Stage 3: synthesize --------------------------------------------------------------------
@@ -465,7 +471,12 @@ def run_recipe_stages(
             work_dir=work_dir,
             media=media,
             s3=s3,
-            warnings=[LOW_SPEECH_WARNING] if low_speech else [],
+            warnings=([LOW_SPEECH_WARNING] if low_speech else [])
+            + (
+                [uninspected_warning(stats.inspections_failed, len(inspections))]
+                if stats.inspections_failed
+                else []
+            ),
         )
     finally:
         # Written even when a stage fails, so a bad run still shows how the model behaved.

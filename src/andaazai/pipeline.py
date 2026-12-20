@@ -146,8 +146,8 @@ def run_pipeline(
             lead_sec=cfg.filmstrip_lead_sec,
             lag_sec=cfg.filmstrip_lag_sec,
         )
-    except Exception as exc:  # noqa: BLE001
-        log.warning("recipe.html was not written: %s", exc)
+    except Exception as exc:
+        log.warning("recipe.html was not written: %s", exc, exc_info=True)
 
     return PipelineResult(
         job_id=job_id,
