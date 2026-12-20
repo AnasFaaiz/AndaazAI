@@ -16,13 +16,9 @@ from typing import TypeVar
 from pydantic import BaseModel, ValidationError
 
 from andaazai.agents.model_client import ModelOutputError
-from andaazai.aws.bedrock import (
-    RETRY_SUFFIX,
-    _extract_json_object,
-    low_confidence_result,
-    parse_vision_reply,
-)
+from andaazai.aws.bedrock import RETRY_SUFFIX, low_confidence_result, parse_vision_reply
 from andaazai.config import Settings
+from andaazai.json_reply import coerce_to_model
 from andaazai.schemas import MomentInspectionResult
 
 T = TypeVar("T", bound=BaseModel)
@@ -127,12 +123,12 @@ class GeminiModelClient:
             system_prompt=system_prompt,
             parts=[{"text": full_prompt}],
             json_mode=True,
+            temperature=0.0,  # structured output should be repeatable, not creative
             post_fn=self._post_fn,
             sleep_fn=self._sleep_fn,
         )
         try:
-            obj = _extract_json_object(raw)
-            return model_cls.model_validate(obj)
+            return coerce_to_model(model_cls, raw)
         except (ValueError, ValidationError) as exc:
             raise ModelOutputError(
                 f"Gemini output failed {model_cls.__name__} validation: {exc}"

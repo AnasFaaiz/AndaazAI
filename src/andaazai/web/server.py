@@ -63,7 +63,7 @@ class AppState:
         self.pipeline_fn = pipeline_fn
         self.resolver = resolver
         self.duration_fn = duration_fn
-        self.allowed_hosts = LOOPBACK | (extra_hosts or set())
+        self.allowed_hosts = LOOPBACK | settings.allowed_host_set | (extra_hosts or set())
         self.jobs: dict[str, dict] = {}
         self.active: str | None = None
         self.lock = threading.Lock()

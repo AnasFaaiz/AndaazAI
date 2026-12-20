@@ -14,19 +14,13 @@ from andaazai.agents.model_client import ModelClient, StrandsModelClient
 from andaazai.agents.prompts import DISH_NOT_GIVEN
 from andaazai.agents.stages import flag_moments, inspect_moments
 from andaazai.aws.bedrock import BedrockVisionClient
-from andaazai.aws.transcribe import parse_transcript
+from andaazai.aws.transcribe import load_transcript_file
 from andaazai.config import Settings
 from andaazai.fakes import LocalStorage
 from andaazai.media.ffmpeg import MediaProcessor
 from andaazai.schemas import AmbiguousMoment, MomentInspectionResult, Transcript
 
-
-def load_transcript(path: Path) -> Transcript:
-    """Read either our own transcript.json or a raw Amazon Transcribe output file."""
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    if "results" in payload:
-        return parse_transcript(payload)
-    return Transcript.model_validate(payload)
+load_transcript = load_transcript_file
 
 
 def _confidence_counts(results: list[MomentInspectionResult]) -> dict[str, int]:

@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     # Flagging: how many ambiguous moments get a vision inspection (each one is a billed model call)
     max_flagged_moments: int = Field(default=10, ge=1, le=30)
 
+    # Same cue flagged twice within this many seconds becomes one moment (different cues never merge)
+    moment_merge_gap_sec: float = Field(default=2.0, ge=0.5)
+
     # Low-speech detection: sparse narration triggers a warning and sampled frames
     low_speech_min_words: int = Field(default=20, ge=0)
     low_speech_min_wpm: float = Field(default=20.0, ge=0)
@@ -62,6 +65,13 @@ class Settings(BaseSettings):
     filmstrip_frame_height: int = Field(default=240, ge=64)
     filmstrip_layout: Literal["row", "grid"] = Field(default="row")
     filmstrip_grid_columns: int = Field(default=3, ge=1)
+
+    # Web server: extra Host/Origin names accepted beyond localhost (comma-separated, e.g. EC2 IP/domain)
+    allowed_hosts: str = Field(default="")
+
+    @property
+    def allowed_host_set(self) -> set[str]:
+        return {h.strip().lower() for h in self.allowed_hosts.split(",") if h.strip()}
 
     @property
     def transcribe_languages(self) -> list[str]:

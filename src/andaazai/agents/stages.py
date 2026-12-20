@@ -9,6 +9,7 @@ import logging
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from andaazai.agents.model_client import ModelClient, ModelOutputError, T
@@ -39,6 +40,7 @@ LOW_SPEECH_WARNING = (
     "incomplete. Check the frames and quantities yourself."
 )
 MIN_MOMENT_GAP_SEC = 0.5
+DEFAULT_MERGE_GAP_SEC = 2.0
 STRUCTURED_ATTEMPTS = 2
 INSPECT_WORKERS = 3
 
@@ -48,15 +50,43 @@ def format_transcript(segments: list[TranscriptSegment]) -> str:
     return "\n".join(f"[{seg.start_sec:.1f}s - {seg.end_sec:.1f}s] {seg.text}" for seg in segments)
 
 
-def _structured_with_retry(model: ModelClient, model_cls: type[T], system: str, prompt: str) -> T:
-    """Call the model for structured output, retrying once if validation fails."""
+@dataclass
+class RunStats:
+    """How often the model misbehaved during one job (saved as run_stats.json)."""
+
+    structured_calls: int = 0
+    structured_retries: int = 0
+    structured_failures: int = 0
+    inspections_failed: int = 0
+    inspections_low_confidence: int = 0
+
+
+def _structured_with_retry(
+    model: ModelClient,
+    model_cls: type[T],
+    system: str,
+    prompt: str,
+    stats: RunStats | None = None,
+) -> T:
+    """Call the model for structured output; on a bad reply retry once, telling it what was wrong."""
+    stats = stats or RunStats()
+    stats.structured_calls += 1
     last: ValueError | None = None
+    attempt_prompt = prompt
     for attempt in range(1, STRUCTURED_ATTEMPTS + 1):
         try:
-            return model.structured(model_cls, system, prompt)
+            return model.structured(model_cls, system, attempt_prompt)
         except ValueError as exc:  # pydantic ValidationError and ModelOutputError
             log.warning("%s attempt %d failed: %s", model_cls.__name__, attempt, exc)
             last = exc
+            if attempt < STRUCTURED_ATTEMPTS:
+                stats.structured_retries += 1
+                reason = " ".join(str(exc).split())[:300]
+                attempt_prompt = (
+                    f"{prompt}\n\nYour previous reply was rejected: {reason}\n"
+                    "Reply again with valid output that matches the schema exactly."
+                )
+    stats.structured_failures += 1
     raise ModelOutputError(
         f"{model_cls.__name__} failed after {STRUCTURED_ATTEMPTS} attempts: {last}"
     ) from last
@@ -65,16 +95,55 @@ def _structured_with_retry(model: ModelClient, model_cls: type[T], system: str, 
 # --- Stage 1: flag ---------------------------------------------------------------------------
 
 
+def _tokens(text: str) -> set[str]:
+    """Lower-cased words with punctuation stripped (splits on spaces, so Devanagari stays intact)."""
+    return {t.strip(".,!?।\"'()-:;") for t in text.lower().split()} - {""}
+
+
+def same_cue(a: str, b: str) -> bool:
+    """True when two spoken quotes are the same cue (at least half the words of the shorter one)."""
+    ta, tb = _tokens(a), _tokens(b)
+    if not ta or not tb:
+        return False
+    return len(ta & tb) / min(len(ta), len(tb)) >= 0.5
+
+
+def merge_moments(moments: list[AmbiguousMoment], merge_gap_sec: float) -> list[AmbiguousMoment]:
+    """Collapse duplicates in a time-sorted list without ever merging two different cues.
+
+    - closer than MIN_MOMENT_GAP_SEC: the same instant, keep the first;
+    - closer than merge_gap_sec AND the same spoken cue: keep the first, joining differing questions.
+    Two different ingredients a second apart stay separate so they cannot bleed into one answer.
+    """
+    out: list[AmbiguousMoment] = []
+    for m in moments:
+        if out:
+            prev = out[-1]
+            gap = m.timestamp_sec - prev.timestamp_sec
+            if gap < MIN_MOMENT_GAP_SEC:
+                continue
+            if gap < merge_gap_sec and same_cue(prev.spoken_quote, m.spoken_quote):
+                if m.notes and m.notes not in prev.notes:
+                    joined = f"{prev.notes} Also: {m.notes}".strip()
+                    out[-1] = prev.model_copy(update={"notes": joined})
+                continue
+        out.append(m)
+    return out
+
+
 def flag_moments(
     transcript: list[TranscriptSegment],
     dish_name: str,
     model: ModelClient,
     duration_sec: float,
     max_moments: int = 10,
+    merge_gap_sec: float = DEFAULT_MERGE_GAP_SEC,
+    stats: RunStats | None = None,
 ) -> list[AmbiguousMoment]:
     """Ask the LLM which moments need visual evidence; return them clamped, sorted, de-duplicated.
 
-    At most `max_moments` are kept (each one is a billed vision call).
+    At most `max_moments` are kept (each one is a billed vision call). The same cue flagged twice
+    within `merge_gap_sec` becomes one moment; different cues are never merged.
     """
     low = min(RECOMMENDED_MIN_MOMENTS, max_moments)
     prompt = (
@@ -83,18 +152,14 @@ def flag_moments(
         f"Timestamped transcript:\n{format_transcript(transcript)}\n\n"
         f"Flag the {low}-{max_moments} moments that need visual evidence."
     )
-    flagged = _structured_with_retry(model, FlaggedMoments, FLAGGING_SYSTEM_PROMPT, prompt)
+    flagged = _structured_with_retry(model, FlaggedMoments, FLAGGING_SYSTEM_PROMPT, prompt, stats)
 
     max_ts = max(0.0, duration_sec - END_MARGIN_SEC)
     clamped = [
         m.model_copy(update={"timestamp_sec": min(max(0.0, m.timestamp_sec), max_ts)})
         for m in flagged.moments[:max_moments]
     ]
-    moments: list[AmbiguousMoment] = []
-    for m in sorted(clamped, key=lambda x: x.timestamp_sec):
-        if moments and m.timestamp_sec - moments[-1].timestamp_sec < MIN_MOMENT_GAP_SEC:
-            continue  # same instant: one filmstrip is enough
-        moments.append(m)
+    moments = merge_moments(sorted(clamped, key=lambda x: x.timestamp_sec), merge_gap_sec)
     if len(moments) < low:
         log.warning(
             "Only %d ambiguous moments flagged (aim for %d-%d).", len(moments), low, max_moments
@@ -228,6 +293,7 @@ def synthesize_recipe(
     inspections: list[MomentInspectionResult],
     model: ModelClient,
     sparse_speech: bool = False,
+    stats: RunStats | None = None,
 ) -> RecipeDraft:
     """Ask the LLM for the recipe (without frame URLs) from the transcript and visual evidence."""
     evidence = [
@@ -249,7 +315,7 @@ def synthesize_recipe(
             "\n\nNOTE: the narration was very sparse. Rely on the visual evidence, keep "
             "confidence low wherever you are unsure, and never invent quantities or steps."
         )
-    return _structured_with_retry(model, RecipeDraft, SYNTHESIS_SYSTEM_PROMPT, prompt)
+    return _structured_with_retry(model, RecipeDraft, SYNTHESIS_SYSTEM_PROMPT, prompt, stats)
 
 
 def attach_checkpoints(
@@ -322,54 +388,87 @@ def run_recipe_stages(
     max_moments: int = 10,
     low_speech_min_words: int = 20,
     low_speech_min_wpm: float = 20.0,
+    merge_gap_sec: float = DEFAULT_MERGE_GAP_SEC,
+    flagged: list[AmbiguousMoment] | None = None,
+    inspections: list[MomentInspectionResult] | None = None,
 ) -> Recipe:
     """Run flag -> inspect -> synthesize, saving intermediate results to work_dir for debugging.
 
     `on_progress(stage, fraction=None)` (optional) is told "inspecting" before stage 1 (then the
     fraction of moments finished) and "building" before stage 3.
+
+    `flagged` / `inspections` are results saved by an earlier run (`--resume`): a stage whose
+    result is supplied is not run again, so no model or vision calls are spent on it.
     """
     notify = on_progress or (lambda *_args: None)
-    notify("inspecting")
-    duration = media.get_duration(local_video_path)
+    stats = RunStats()
+    try:
+        notify("inspecting")
+        duration = media.get_duration(local_video_path)
 
-    low_speech = is_low_speech(transcript, duration, low_speech_min_words, low_speech_min_wpm)
-    if count_words(transcript) == 0:
-        moments = []  # nothing to read the LLM: go straight to sampled frames
-    else:
-        moments = flag_moments(transcript, dish_name, model, duration, max_moments)
-    if low_speech:
-        log.warning("Low speech detected: topping up with sampled frames.")
-        moments = top_up_with_samples(moments, duration, min(RECOMMENDED_MIN_MOMENTS, max_moments))
-    (work_dir / "flagged.json").write_text(
-        json.dumps([m.model_dump() for m in moments], ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+        low_speech = is_low_speech(transcript, duration, low_speech_min_words, low_speech_min_wpm)
+        if flagged is not None:
+            moments = flagged
+        else:
+            if count_words(transcript) == 0:
+                moments = []  # nothing to read the LLM: go straight to sampled frames
+            else:
+                moments = flag_moments(
+                    transcript, dish_name, model, duration, max_moments, merge_gap_sec, stats
+                )
+            if low_speech:
+                log.warning("Low speech detected: topping up with sampled frames.")
+                moments = top_up_with_samples(
+                    moments, duration, min(RECOMMENDED_MIN_MOMENTS, max_moments)
+                )
+        (work_dir / "flagged.json").write_text(
+            json.dumps([m.model_dump() for m in moments], ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
 
-    inspections = inspect_moments(
-        moments,
-        job_id=job_id,
-        video_path=local_video_path,
-        work_dir=work_dir,
-        media=media,
-        s3=s3,
-        vision=vision,
-        on_item_done=lambda done, total: notify("inspecting", done / total),
-    )
-    (work_dir / "inspections.json").write_text(
-        json.dumps([r.model_dump() for r in inspections], ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+        if inspections is not None and len(inspections) == len(moments):
+            log.info("Reusing %d saved inspections.", len(inspections))
+        else:
+            inspections = inspect_moments(
+                moments,
+                job_id=job_id,
+                video_path=local_video_path,
+                work_dir=work_dir,
+                media=media,
+                s3=s3,
+                vision=vision,
+                on_item_done=lambda done, total: notify("inspecting", done / total),
+            )
+        stats.inspections_failed = sum(
+            r.visual_observation.startswith("Inspection failed") for r in inspections
+        )
+        stats.inspections_low_confidence = sum(r.confidence == "low" for r in inspections)
+        (work_dir / "inspections.json").write_text(
+            json.dumps([r.model_dump() for r in inspections], ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
 
-    notify("building")
-    draft = synthesize_recipe(
-        dish_name, transcript, moments, inspections, model, sparse_speech=low_speech
-    )
-    return attach_checkpoints(
-        draft,
-        job_id=job_id,
-        video_path=local_video_path,
-        work_dir=work_dir,
-        media=media,
-        s3=s3,
-        warnings=[LOW_SPEECH_WARNING] if low_speech else [],
-    )
+        notify("building")
+        draft = synthesize_recipe(
+            dish_name,
+            transcript,
+            moments,
+            inspections,
+            model,
+            sparse_speech=low_speech,
+            stats=stats,
+        )
+        return attach_checkpoints(
+            draft,
+            job_id=job_id,
+            video_path=local_video_path,
+            work_dir=work_dir,
+            media=media,
+            s3=s3,
+            warnings=[LOW_SPEECH_WARNING] if low_speech else [],
+        )
+    finally:
+        # Written even when a stage fails, so a bad run still shows how the model behaved.
+        (work_dir / "run_stats.json").write_text(
+            json.dumps(asdict(stats), indent=2), encoding="utf-8"
+        )

@@ -1,11 +1,11 @@
 """Amazon Bedrock Converse API wrapper for multimodal filmstrip inspection."""
 
-import json
 from pathlib import Path
 
 import boto3
 
 from andaazai.config import Settings
+from andaazai.json_reply import extract_json_object
 from andaazai.schemas import MomentInspectionResult
 
 RETRY_SUFFIX = (
@@ -17,13 +17,8 @@ MAX_FALLBACK_OBSERVATION_CHARS = 500
 
 
 def _extract_json_object(text: str) -> dict:
-    """Return the first JSON object in a model reply, tolerating code fences and prose."""
-    start = text.find("{")
-    if start == -1:
-        raise ValueError("no JSON object found in model reply")
-    # text[start] is "{", so a successful decode is always a dict.
-    obj, _ = json.JSONDecoder().raw_decode(text[start:])
-    return obj
+    """Return the first JSON object in a model reply, tolerating fences, prose and a bare list."""
+    return extract_json_object(text)
 
 
 def parse_vision_reply(

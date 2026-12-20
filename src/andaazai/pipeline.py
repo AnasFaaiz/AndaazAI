@@ -1,10 +1,13 @@
 """End-to-end batch multimodal ETL pipeline for AndaazAI."""
 
+import json
 import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+
+from pydantic import ValidationError
 
 from andaazai.agents.gemini_client import GeminiModelClient, GeminiVisionClient
 from andaazai.agents.model_client import ModelClient, StrandsModelClient
@@ -12,12 +15,17 @@ from andaazai.agents.prompts import DISH_NOT_GIVEN
 from andaazai.agents.stages import run_recipe_stages
 from andaazai.aws.bedrock import BedrockVisionClient
 from andaazai.aws.s3 import S3Storage
-from andaazai.aws.transcribe import BatchTranscriber
+from andaazai.aws.transcribe import BatchTranscriber, load_transcript_file
 from andaazai.config import Settings, get_settings
 from andaazai.fakes import FakeModelClient, FakeTranscriber, FakeVisionClient, LocalStorage
 from andaazai.media.ffmpeg import MediaProcessor
 from andaazai.render import render_job
-from andaazai.schemas import Recipe
+from andaazai.schemas import (
+    AmbiguousMoment,
+    MomentInspectionResult,
+    Recipe,
+    Transcript,
+)
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +52,9 @@ def run_pipeline(
     dry_run: bool = False,
     job_id: str | None = None,
     on_progress: Callable[..., None] | None = None,
+    transcript: Transcript | None = None,
+    flagged: list[AmbiguousMoment] | None = None,
+    inspections: list[MomentInspectionResult] | None = None,
 ) -> PipelineResult:
     """Execute the batch pipeline:
     1. Ingest video to S3
@@ -67,7 +78,8 @@ def run_pipeline(
         model = model or FakeModelClient(duration_sec=media.get_duration(video_path))
     else:
         s3 = s3 or S3Storage(cfg)
-        transcriber = transcriber or BatchTranscriber(cfg, s3=s3)
+        if transcript is None:
+            transcriber = transcriber or BatchTranscriber(cfg, s3=s3)
         if cfg.model_provider == "gemini":
             vision = vision or GeminiVisionClient(cfg)
             model = model or GeminiModelClient(cfg)
@@ -78,18 +90,21 @@ def run_pipeline(
     notify = on_progress or (lambda *_args: None)
     notify("transcribing")
 
-    # 1. Ingest
-    video_s3_uri = s3.upload_file(
-        video_path,
-        s3_key=f"jobs/{job_id}/raw/{video_path.name}",
-        content_type="video/mp4",
-    )
+    if transcript is None:
+        # 1. Ingest
+        video_s3_uri = s3.upload_file(
+            video_path,
+            s3_key=f"jobs/{job_id}/raw/{video_path.name}",
+            content_type="video/mp4",
+        )
 
-    # 2. Transcribe
-    transcript = transcriber.transcribe_video(
-        job_id=job_id,
-        media_s3_uri=video_s3_uri,
-    )
+        # 2. Transcribe
+        transcript = transcriber.transcribe_video(
+            job_id=job_id,
+            media_s3_uri=video_s3_uri,
+        )
+    else:
+        log.info("Using a supplied transcript: skipping upload and Transcribe.")
 
     # Keep the transcript next to the other intermediates: it is the first thing to check when
     # a recipe looks thin or wrong.
@@ -112,6 +127,9 @@ def run_pipeline(
         max_moments=cfg.max_flagged_moments,
         low_speech_min_words=cfg.low_speech_min_words,
         low_speech_min_wpm=cfg.low_speech_min_wpm,
+        merge_gap_sec=cfg.moment_merge_gap_sec,
+        flagged=flagged,
+        inspections=inspections,
     )
 
     recipe_json = recipe.model_dump_json(indent=2)
@@ -138,3 +156,43 @@ def run_pipeline(
         local_recipe_path=local_recipe_path,
         local_html_path=html_path,
     )
+
+
+@dataclass
+class ResumeState:
+    """Results saved by an earlier run of the same job; any missing piece is simply None."""
+
+    transcript: Transcript | None = None
+    flagged: list[AmbiguousMoment] | None = None
+    inspections: list[MomentInspectionResult] | None = None
+
+
+def load_resume_state(job_dir: Path) -> ResumeState:
+    """Load transcript.json / flagged.json / inspections.json from a job folder, if valid."""
+
+    def read(name: str) -> object | None:
+        path = job_dir / name
+        if not path.is_file():
+            return None
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            log.warning("Ignoring unreadable %s", path)
+            return None
+
+    state = ResumeState()
+    try:
+        if (job_dir / "transcript.json").is_file():
+            state.transcript = load_transcript_file(job_dir)
+        raw_flagged = read("flagged.json")
+        if isinstance(raw_flagged, list):
+            state.flagged = [AmbiguousMoment.model_validate(m) for m in raw_flagged]
+        raw_inspections = read("inspections.json")
+        if isinstance(raw_inspections, list):
+            state.inspections = [MomentInspectionResult.model_validate(r) for r in raw_inspections]
+    except (ValidationError, ValueError, json.JSONDecodeError) as exc:
+        log.warning("Some saved results in %s are invalid and will be redone: %s", job_dir, exc)
+        return ResumeState(transcript=state.transcript)
+    if state.flagged is None:
+        state.inspections = None  # inspections only make sense for the moments they came from
+    return state

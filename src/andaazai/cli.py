@@ -6,9 +6,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 from andaazai.aws.identity import AwsCredentialsError, AwsIdentity, get_identity
+from andaazai.aws.transcribe import load_transcript_file
 from andaazai.config import Settings, get_settings
 from andaazai.ingest import VideoSourceError, resolve_video
-from andaazai.pipeline import run_pipeline
+from andaazai.pipeline import ResumeState, load_resume_state, run_pipeline
 from andaazai.render import render_job
 from andaazai.schemas import Recipe
 
@@ -30,6 +31,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--dish",
         default=None,
         help="Dish name (e.g., 'Gajar ka Halwa'). Optional: it is worked out from the audio.",
+    )
+    process_parser.add_argument(
+        "--from-transcript",
+        type=Path,
+        default=None,
+        help="Use this transcript (our transcript.json, raw Transcribe output, or a job folder) "
+        "instead of uploading and transcribing: no Transcribe bill.",
+    )
+    process_parser.add_argument(
+        "--resume",
+        type=Path,
+        default=None,
+        metavar="JOB_DIR",
+        help="Reuse the transcript, flagged moments and inspections saved in this job folder "
+        "(inside the work folder). A stage re-runs only if its file is missing: delete "
+        "flagged.json or inspections.json to redo that stage.",
     )
     process_parser.add_argument(
         "--dry-run",
@@ -102,6 +119,7 @@ def confirm_aws_target(
     settings: Settings,
     assume_yes: bool,
     *,
+    uses_transcribe: bool = True,
     identity_fn: Callable[[Settings], AwsIdentity] = get_identity,
     input_fn: Callable[[str], str] = input,
     interactive: bool | None = None,
@@ -119,7 +137,8 @@ def confirm_aws_target(
     print(f"AWS account: {identity.account}  ({identity.arn})")
     print(f"Region: {settings.aws_region}   Bucket: {settings.s3_bucket_name}")
     provider_label = "Gemini" if settings.model_provider == "gemini" else "Bedrock"
-    print(f"This run uses Transcribe, {provider_label} and S3 (billed).")
+    services = "Transcribe, " if uses_transcribe else ""
+    print(f"This run uses {services}{provider_label} and S3 (billed).")
     if assume_yes:
         return identity
     if interactive is None:
@@ -143,10 +162,41 @@ def main() -> None:
             raise SystemExit(str(exc)) from exc
         if args.dry_run:
             print("*** DRY RUN: canned output, no AWS calls. The recipe is NOT real. ***")
-        else:
-            confirm_aws_target(settings, assume_yes=args.yes)
+        state = ResumeState()
+        job_id = None
+        if args.resume is not None:
+            root = settings.local_work_dir.resolve()
+            if not args.resume.is_dir() or args.resume.resolve().parent != root:
+                raise SystemExit(f"--resume needs a job folder directly inside {root}")
+            state = load_resume_state(args.resume)
+            job_id = args.resume.name
+            reused = [
+                name
+                for name, value in (
+                    ("transcript", state.transcript),
+                    ("flagged moments", state.flagged),
+                    ("inspections", state.inspections),
+                )
+                if value is not None
+            ]
+            print(f"Resuming {job_id}: reusing {', '.join(reused) or 'nothing saved'}.")
+        transcript = state.transcript
+        if args.from_transcript is not None:
+            try:
+                transcript = load_transcript_file(args.from_transcript)
+            except (OSError, ValueError) as exc:
+                raise SystemExit(f"Could not read the transcript: {exc}") from exc
+        if not args.dry_run:
+            confirm_aws_target(settings, assume_yes=args.yes, uses_transcribe=transcript is None)
         result = run_pipeline(
-            video_path=video, dish_name=args.dish, settings=settings, dry_run=args.dry_run
+            video_path=video,
+            dish_name=args.dish,
+            settings=settings,
+            dry_run=args.dry_run,
+            job_id=job_id,
+            transcript=transcript,
+            flagged=state.flagged,
+            inspections=state.inspections,
         )
         print(f"Job ID: {result.job_id}")
         print(f"Local recipe: {result.local_recipe_path}")

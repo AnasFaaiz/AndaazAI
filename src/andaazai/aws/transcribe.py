@@ -3,6 +3,7 @@
 import json
 import time
 import uuid
+from pathlib import Path
 
 import boto3
 
@@ -135,3 +136,13 @@ class BatchTranscriber:
                 reason = job.get("FailureReason", "Unknown error")
                 raise RuntimeError(f"Transcribe job '{job_name}' failed: {reason}")
             time.sleep(poll_interval_sec)
+
+
+def load_transcript_file(path: Path) -> Transcript:
+    """Read a transcript from our own transcript.json, a raw Transcribe output, or a job folder."""
+    if path.is_dir():
+        path = path / "transcript.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if "results" in payload:
+        return parse_transcript(payload)
+    return Transcript.model_validate(payload)
