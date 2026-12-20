@@ -190,3 +190,31 @@ def test_warnings_show_as_a_banner(job: Path) -> None:
     html = render_job(job).read_text(encoding="utf-8")
     assert 'class="banner warn"' in html and "Low speech detected" in html
     assert "<b>check</b>" not in html  # escaped like everything else
+
+
+def test_beginner_layout_has_cooking_mode_and_plain_words(job: Path) -> None:
+    html = render_job(job).read_text(encoding="utf-8")
+    assert 'id="startCook"' in html and 'id="cookbar"' in html  # cooking mode
+    assert "Check this yourself" in html  # low confidence in plain words
+    assert ">low<" not in html
+    assert "data-theme-toggle" in html and "prefers-color-scheme" in html
+    assert "What the cook said" in html and "Measured with:" in html
+    assert "<table" not in html  # ingredient list, not a wide table
+    assert "@media print" in html
+
+
+def test_long_quantity_moves_to_the_detail_line(job: Path) -> None:
+    data = recipe_dict()
+    long_qty = "about 2-3 tbsp each, camera angle unclear for exact amount"
+    data["ingredients"][0]["estimated_quantity"] = long_qty
+    (job / "recipe.json").write_text(json.dumps(data), encoding="utf-8")
+    html = render_job(job).read_text(encoding="utf-8")
+    assert f"Amount: {long_qty}" in html and f'class="qty">{long_qty}' not in html
+
+
+def test_no_steps_means_no_cooking_mode(job: Path) -> None:
+    data = recipe_dict()
+    data["steps"] = []
+    (job / "recipe.json").write_text(json.dumps(data), encoding="utf-8")
+    html = render_job(job).read_text(encoding="utf-8")
+    assert 'id="startCook"' not in html and 'id="cookbar"' not in html
