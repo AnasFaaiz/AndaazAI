@@ -49,6 +49,9 @@ class LocalStorage:
         dest.write_text(json_str, encoding="utf-8")
         return dest.resolve().as_uri()
 
+    def url_for(self, s3_key: str) -> str:
+        return (self.root / s3_key).resolve().as_uri()
+
     def read_text(self, s3_key: str) -> str:
         return (self.root / s3_key).read_text(encoding="utf-8")
 

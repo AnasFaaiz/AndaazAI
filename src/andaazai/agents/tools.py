@@ -64,16 +64,15 @@ def extract_checkpoint(
     media: MediaProcessor,
     s3: S3Storage,
 ) -> tuple[str, str]:
-    """Extract the Before and Ready frames for a step, upload them, return both S3 URIs."""
+    """Extract the Before and Ready frames for a step, upload them, return both frame URLs.
+
+    URLs come from `s3.url_for` (presigned HTTPS by default, or s3:// per `FRAME_URL_MODE`).
+    """
     uris: list[str] = []
     for label, sec in (("before", before_sec), ("ready", ready_sec)):
         local = work_dir / f"step{step_number}_{label}.jpg"
         media.extract_frame(video_path, media.clamp_timestamp(video_path, sec), local)
-        uris.append(
-            s3.upload_file(
-                local,
-                s3_key=f"jobs/{job_id}/checkpoints/{local.name}",
-                content_type="image/jpeg",
-            )
-        )
+        key = f"jobs/{job_id}/checkpoints/{local.name}"
+        s3.upload_file(local, s3_key=key, content_type="image/jpeg")
+        uris.append(s3.url_for(key))
     return uris[0], uris[1]

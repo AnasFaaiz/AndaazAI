@@ -79,3 +79,11 @@ def test_clamp_timestamp(sample_video: Path) -> None:
     assert proc.clamp_timestamp(sample_video, -3.0) == 0.0
     assert proc.clamp_timestamp(sample_video, 2.0) == 2.0
     assert proc.clamp_timestamp(sample_video, 999.0) == pytest.approx(5.9, abs=0.3)
+
+
+def test_frame_past_the_decodable_end_falls_back_to_an_earlier_frame(
+    sample_video: Path, tmp_path: Path
+) -> None:
+    """Containers can report a duration longer than the last decodable frame (seen on YouTube)."""
+    out = make_processor().extract_frame(sample_video, 6.8, tmp_path / "end.jpg")
+    assert out.exists() and out.stat().st_size > 0

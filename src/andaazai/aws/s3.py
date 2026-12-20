@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import boto3
+from botocore.config import Config
 
 from andaazai.config import Settings
 
@@ -10,7 +11,14 @@ from andaazai.config import Settings
 class S3Storage:
     def __init__(self, settings: Settings) -> None:
         self.bucket = settings.s3_bucket_name
-        self.client = boto3.client("s3", region_name=settings.aws_region)
+        self.frame_url_mode = settings.frame_url_mode
+        self.presign_expiry_sec = settings.presign_expiry_sec
+        # SigV4 + the regional endpoint so presigned links work outside us-east-1.
+        self.client = boto3.client(
+            "s3",
+            region_name=settings.aws_region,
+            config=Config(signature_version="s3v4"),
+        )
 
     def upload_file(self, local_path: Path, s3_key: str, content_type: str | None = None) -> str:
         """Upload a local file to S3 and return its s3:// URI."""
@@ -32,6 +40,16 @@ class S3Storage:
             ContentType="application/json",
         )
         return f"s3://{self.bucket}/{s3_key}"
+
+    def url_for(self, s3_key: str) -> str:
+        """Return the URL to publish for an object: presigned HTTPS or its s3:// URI."""
+        if self.frame_url_mode == "s3":
+            return f"s3://{self.bucket}/{s3_key}"
+        return self.client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": self.bucket, "Key": s3_key},
+            ExpiresIn=self.presign_expiry_sec,
+        )
 
     def read_text(self, s3_key: str) -> str:
         """Read an S3 object and return its body decoded as UTF-8 text."""

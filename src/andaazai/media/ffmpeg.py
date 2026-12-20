@@ -10,6 +10,8 @@ from andaazai.config import Settings
 
 # Stay slightly inside the video so `-ss` never lands past the last frame.
 END_MARGIN_SEC = 0.1
+# Offsets (seconds earlier) tried when a frame near the end of the video cannot be decoded.
+FRAME_RETRY_BACKOFF_SEC = (0.0, 0.4, 1.0, 2.0)
 STDERR_TAIL_LINES = 5
 
 
@@ -71,29 +73,45 @@ class MediaProcessor:
         return min(max(0.0, timestamp_sec), max_ts)
 
     def extract_frame(self, video_path: Path, timestamp_sec: float, output_path: Path) -> Path:
-        """Extract a single JPEG frame at timestamp_sec using FFmpeg."""
+        """Extract a single JPEG frame at timestamp_sec using FFmpeg.
+
+        The container's reported duration can be a little longer than the last decodable frame,
+        so a frame at the very end may fail. If it does, retry slightly earlier (up to 2s back).
+        """
         output_path.parent.mkdir(parents=True, exist_ok=True)
         ts = max(0.0, timestamp_sec)
-        cmd = [
-            self.ffmpeg_bin,
-            "-y",
-            "-ss",
-            f"{ts:.2f}",
-            "-i",
-            str(video_path),
-            "-frames:v",
-            "1",
-            "-q:v",
-            "2",
-            str(output_path),
-        ]
-        self._run(cmd, f"ffmpeg frame at {ts:.2f}s")
-        if not output_path.exists():
-            raise MediaProcessingError(
-                f"ffmpeg produced no frame at {ts:.2f}s for {video_path.name} "
-                "(timestamp is likely beyond the end of the video)"
+        last_error: MediaProcessingError | None = None
+        for back_off in FRAME_RETRY_BACKOFF_SEC:
+            attempt = max(0.0, ts - back_off)
+            cmd = [
+                self.ffmpeg_bin,
+                "-y",
+                "-ss",
+                f"{attempt:.2f}",
+                "-i",
+                str(video_path),
+                "-frames:v",
+                "1",
+                "-q:v",
+                "2",
+                str(output_path),
+            ]
+            try:
+                self._run(cmd, f"ffmpeg frame at {attempt:.2f}s")
+            except MediaProcessingError as exc:
+                last_error = exc
+                if "was not found" in str(exc) or not video_path.exists():
+                    break  # retrying earlier cannot fix a missing tool or file
+                continue
+            if output_path.exists():
+                return output_path
+            last_error = MediaProcessingError(
+                f"ffmpeg produced no frame at {attempt:.2f}s for {video_path.name}"
             )
-        return output_path
+            if attempt == 0.0:
+                break
+        assert last_error is not None
+        raise last_error
 
     def frame_timestamps(self, center_timestamp_sec: float, duration_sec: float) -> list[float]:
         """Return `frame_count` timestamps across [t - lead, t + lag], kept inside the video.
