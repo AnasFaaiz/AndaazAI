@@ -1,10 +1,14 @@
 """End-to-end batch multimodal ETL pipeline for AndaazAI."""
 
+import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from andaazai.agents.gemini_client import GeminiModelClient, GeminiVisionClient
 from andaazai.agents.model_client import ModelClient, StrandsModelClient
+from andaazai.agents.prompts import DISH_NOT_GIVEN
 from andaazai.agents.stages import run_recipe_stages
 from andaazai.aws.bedrock import BedrockVisionClient
 from andaazai.aws.s3 import S3Storage
@@ -12,7 +16,10 @@ from andaazai.aws.transcribe import BatchTranscriber
 from andaazai.config import Settings, get_settings
 from andaazai.fakes import FakeModelClient, FakeTranscriber, FakeVisionClient, LocalStorage
 from andaazai.media.ffmpeg import MediaProcessor
+from andaazai.render import render_job
 from andaazai.schemas import Recipe
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -21,11 +28,12 @@ class PipelineResult:
     recipe: Recipe
     recipe_s3_uri: str
     local_recipe_path: Path
+    local_html_path: Path | None = None
 
 
 def run_pipeline(
     video_path: Path,
-    dish_name: str,
+    dish_name: str | None,
     settings: Settings | None = None,
     *,
     s3: S3Storage | None = None,
@@ -34,6 +42,8 @@ def run_pipeline(
     vision: BedrockVisionClient | None = None,
     model: ModelClient | None = None,
     dry_run: bool = False,
+    job_id: str | None = None,
+    on_progress: Callable[..., None] | None = None,
 ) -> PipelineResult:
     """Execute the batch pipeline:
     1. Ingest video to S3
@@ -44,7 +54,7 @@ def run_pipeline(
     pieces are replaced by offline fakes (see andaazai.fakes) and nothing touches the network.
     """
     cfg = settings or get_settings()
-    job_id = f"andaazai-{uuid.uuid4().hex[:10]}"
+    job_id = job_id or f"andaazai-{uuid.uuid4().hex[:10]}"
     work_dir = cfg.local_work_dir / job_id
     work_dir.mkdir(parents=True, exist_ok=True)
 
@@ -58,8 +68,15 @@ def run_pipeline(
     else:
         s3 = s3 or S3Storage(cfg)
         transcriber = transcriber or BatchTranscriber(cfg, s3=s3)
-        vision = vision or BedrockVisionClient(cfg)
-        model = model or StrandsModelClient(cfg)
+        if cfg.model_provider == "gemini":
+            vision = vision or GeminiVisionClient(cfg)
+            model = model or GeminiModelClient(cfg)
+        else:
+            vision = vision or BedrockVisionClient(cfg)
+            model = model or StrandsModelClient(cfg)
+
+    notify = on_progress or (lambda *_args: None)
+    notify("transcribing")
 
     # 1. Ingest
     video_s3_uri = s3.upload_file(
@@ -74,9 +91,15 @@ def run_pipeline(
         media_s3_uri=video_s3_uri,
     )
 
+    # Keep the transcript next to the other intermediates: it is the first thing to check when
+    # a recipe looks thin or wrong.
+    (work_dir / "transcript.json").write_text(
+        transcript.model_dump_json(indent=2), encoding="utf-8"
+    )
+
     # 3-5. Flag -> inspect -> synthesize
     recipe = run_recipe_stages(
-        dish_name=dish_name,
+        dish_name=(dish_name or "").strip() or DISH_NOT_GIVEN,
         job_id=job_id,
         local_video_path=video_path,
         work_dir=work_dir,
@@ -85,6 +108,10 @@ def run_pipeline(
         s3=s3,
         media=media,
         vision=vision,
+        on_progress=on_progress,
+        max_moments=cfg.max_flagged_moments,
+        low_speech_min_words=cfg.low_speech_min_words,
+        low_speech_min_wpm=cfg.low_speech_min_wpm,
     )
 
     recipe_json = recipe.model_dump_json(indent=2)
@@ -92,9 +119,22 @@ def run_pipeline(
     local_recipe_path.write_text(recipe_json, encoding="utf-8")
     recipe_s3_uri = s3.upload_json(recipe_json, s3_key=f"jobs/{job_id}/recipe.json")
 
+    # 6. Static viewer next to recipe.json. A rendering problem must never lose the recipe.
+    html_path: Path | None = None
+    try:
+        html_path = render_job(
+            work_dir,
+            video=video_path,
+            lead_sec=cfg.filmstrip_lead_sec,
+            lag_sec=cfg.filmstrip_lag_sec,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("recipe.html was not written: %s", exc)
+
     return PipelineResult(
         job_id=job_id,
         recipe=recipe,
         recipe_s3_uri=recipe_s3_uri,
         local_recipe_path=local_recipe_path,
+        local_html_path=html_path,
     )
