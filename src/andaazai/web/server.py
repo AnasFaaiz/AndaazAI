@@ -284,7 +284,22 @@ class AppState:
                 ingredients = len(data.get("ingredients") or [])
             except (OSError, ValueError, AttributeError):
                 continue
-            thumbs = sorted(d.glob("step*_before.jpg"))
+            # Prefer the last "ready" frame (finished dish), then any checkpoint or extracted frame.
+            ready = sorted(d.glob("step*_ready.jpg"))
+            before = sorted(d.glob("step*_before.jpg"))
+            raw_frames = sorted((d / "frames").rglob("*.jpg")) if (d / "frames").is_dir() else []
+            strips = sorted(d.glob("filmstrip_*.jpg"))
+            pick = (
+                ready[-1]
+                if ready
+                else before[0]
+                if before
+                else raw_frames[len(raw_frames) // 2]
+                if raw_frames
+                else strips[0]
+                if strips
+                else None
+            )
             found.append(
                 {
                     "job_id": d.name,
@@ -294,7 +309,7 @@ class AppState:
                     "ingredients": ingredients,
                     "dry_run": dish.startswith("[dry-run]"),
                     "warnings": len(data.get("warnings") or []),
-                    "thumb": thumbs[0].name if thumbs else None,
+                    "thumb": pick.relative_to(d).as_posix() if pick else None,
                 }
             )
         found.sort(key=lambda r: r["mtime"], reverse=True)
